@@ -1,6 +1,6 @@
 [package]
 name = "manokshmi-bottlebook"
-version = "0.1.0"
+version = "0.1.1"
 description = "Manokshmi BottleBook - PET bottle manufacturing management (Tauri desktop, SQLite)"
 edition = "2021"
 

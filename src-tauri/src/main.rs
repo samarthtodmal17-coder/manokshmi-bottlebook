@@ -125,6 +125,35 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
     }
 }
 
+/// Puts a saved bill file (PDF / image) on the Windows clipboard as a FILE, so the owner can press Ctrl+V in a
+/// WhatsApp chat. Only existing .pdf / .png / .jpg files are accepted; the path goes in an environment variable,
+/// never into the command text.
+#[tauri::command]
+fn copy_file_to_clipboard(path: String) -> Result<(), String> {
+    let lower = path.to_lowercase();
+    if path.len() > 500 || path.chars().any(|c| c.is_control()) || !(lower.ends_with(".pdf") || lower.ends_with(".png") || lower.ends_with(".jpg")) {
+        return Err("only a saved PDF or image can be copied".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if !std::path::Path::new(&path).is_file() {
+            return Err("that file no longer exists".into());
+        }
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -LiteralPath $env:BB_CLIP_FILE"])
+            .env("BB_CLIP_FILE", &path)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .map_err(|e| format!("could not copy the file: {e}"))?;
+        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(200).collect()) }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("copying a file is only implemented for Windows".into())
+    }
+}
+
 /// Last-resort exit used by the close routine's watchdog, so the app can never
 /// get stuck open if a save/backup step hangs or a window permission is missing.
 #[tauri::command]
@@ -143,7 +172,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![get_device_fingerprint, open_external, whatsapp_installed, force_exit, reveal_in_folder])
+        .invoke_handler(tauri::generate_handler![get_device_fingerprint, open_external, whatsapp_installed, force_exit, reveal_in_folder, copy_file_to_clipboard])
         .run(tauri::generate_context!())
         .expect("error while running Manokshmi BottleBook");
 }

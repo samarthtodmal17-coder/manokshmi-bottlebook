@@ -7,6 +7,7 @@ import { makeD1 } from './_d1.mjs';
 import { makeT, sleep, ROOT } from './_driver.mjs';
 import * as activate from './fixtures/activate.real.mjs';
 const t = makeT('licence');
+const VER = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const URL_ACT = 'https://licensing-platform.pages.dev/api/activate';
 const sha = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 // is the fixture still identical to the live platform source (only checked on a PC where that folder exists)
@@ -47,9 +48,9 @@ async function enter(a, key){ const d = a.w.document; d.getElementById('lgKey').
   await enter(a, 'BB-GOOD-0001'); await a.ready();
   t('valid key: gate closes, app starts, database opened once', !a.w.document.getElementById('licenseGate') && a.calls.sqlLoad === 1);
   const body = s.seen[s.seen.length - 1];
-  t('request body: licenseKey, productId, deviceId, appVersion, dbVersion', body.licenseKey === 'BB-GOOD-0001' && body.productId === 'manokshmi-bottlebook' && body.deviceId === 'TEST-MACHINE-1' && body.appVersion === '0.1.0' && String(body.dbVersion) === '1', body);
+  t('request body: licenseKey, productId, deviceId, appVersion, dbVersion', body.licenseKey === 'BB-GOOD-0001' && body.productId === 'manokshmi-bottlebook' && body.deviceId === 'TEST-MACHINE-1' && body.appVersion === VER && String(body.dbVersion) === '1', body);
   const lic = s.d1.store.licenses.find(l => l.license_key === 'BB-GOOD-0001');
-  t('server: first device claimed the key', lic.device_id === 'TEST-MACHINE-1' && !!lic.activated_at && lic.app_version === '0.1.0');
+  t('server: first device claimed the key', lic.device_id === 'TEST-MACHINE-1' && !!lic.activated_at && lic.app_version === VER);
   const stored = JSON.parse(a.w.localStorage.getItem('bottleBookLicense_v1'));
   t('licence stored on this PC with customer name', stored.ok && stored.licenseKey === 'BB-GOOD-0001' && stored.customerName === 'Shree Aqua Beverages');
   t('app shows who it is licensed to', (a.ev("go('set');document.getElementById('main').textContent")).includes('Licensed to: Shree Aqua Beverages'));

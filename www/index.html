@@ -397,7 +397,7 @@ function billText(d){const s=db.settings,p=byId(db.parties,d.partyId)||{},isC=d.
 function waBill(id){const d=docOf(id),p=byId(db.parties,d.partyId)||{};
  showM('Send on WhatsApp - '+esc(d.no),`<div class="fld"><label>WhatsApp number</label><input id="wphone" value="${esc(p.phone)}"></div>${d.type==='invoice'?`<div class="fld"><label>Amount to collect now via QR / message ₹ (blank = full balance)</label><input id="wcol" type="number" value="${d.collect||''}" oninput="setWaCollect('${id}',this.value)"></div>`:''}<pre class="msg" id="wtxt">${esc(billText(d))}</pre>
  <div class="bar"><button class="wa" onclick="waText('${id}')">Send as text</button><button onclick="waImage('${id}')">Send as image</button><button onclick="waPdf('${id}')">Send as PDF</button><button class="sec" onclick="dlImage('${id}')">Download image</button><button class="sec" onclick="dlPdf('${id}')">Download PDF</button><span class="sp"></span><button class="sec" onclick="closeM()">Close</button></div>
- <div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\Manokshmi BottleBook Exports and WhatsApp opens - attach it with the clip icon. (WhatsApp does not allow another program to attach files by itself.)</div>`)}
+ <div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\Manokshmi BottleBook Exports and copied - in the chat click the message box, press Ctrl+V, then Enter. (WhatsApp does not allow another program to send files by itself.)</div>`)}
 function waText(id){wa(($('#wphone')||{}).value,billText(docOf(id)))}
 const toBlob=c=>new Promise(r=>c.toBlob(r,'image/png'));
 function dlBlob(b,n){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()}
@@ -424,7 +424,11 @@ async function billPdfBlob(d){
 async function dlPdf(id){const d=docOf(id);dlBlob(await billPdfBlob(d),d.no+'.pdf');toast('PDF downloaded')}
 async function waPdf(id){const d=docOf(id),ph=($('#wphone')||{}).value,blob=await billPdfBlob(d),file=new File([blob],d.no+'.pdf',{type:'application/pdf'}),msg=`${db.settings.company} - ${TL[d.type]} ${d.no}`;
   if(!window.IS_TAURI&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],text:msg});return}catch(e){if(e.name==='AbortError')return}}
-  dlBlob(blob,d.no+'.pdf');toast('PDF saved in Documents\\Manokshmi BottleBook Exports. In the WhatsApp chat click the clip icon > Document and choose it.',7000);wa(ph,msg)}
+  try{const full=await window.bottlebookSaveFile(blob,d.no+'.pdf');let copied=false;try{await window.bottlebookCopyFile(full);copied=true}catch(e){}
+    if(copied)toast('PDF copied. In the WhatsApp chat click the message box, press Ctrl+V, then Enter to send.',10000);
+    else{toast('PDF saved in Documents\\Manokshmi BottleBook Exports. In the chat click the clip icon > Document and choose it.',10000);window.bottlebookRevealFile&&window.bottlebookRevealFile(full).catch(()=>{})}}
+  catch(e){toast('Could not save the PDF: '+(e&&e.message||e),7000)}
+  wa(ph,msg)}
 
 function wrapT(x,t,w,font){x.font=font;const out=[];let l='';String(t).split(' ').forEach(wd=>{const tt=l?l+' '+wd:wd;if(x.measureText(tt).width>w&&l){out.push(l);l=wd}else l=tt});if(l)out.push(l);return out}
 function invoiceCanvas(d,SC){SC=SC||1;

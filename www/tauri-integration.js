@@ -10,7 +10,7 @@
   var IS_TAURI = !!(window.__TAURI__ && window.__TAURI__.core);
   window.IS_TAURI = IS_TAURI;
 
-  var APP_VERSION = '0.1.0';
+  var APP_VERSION = '0.1.1';
   var PRODUCT_ID = 'manokshmi-bottlebook';
   var LICENSE_API_BASE = 'https://licensing-platform.pages.dev';
   var LICENSE_STORAGE_KEY = 'bottleBookLicense_v1';
@@ -132,6 +132,7 @@
   }
   // Used by the app for exports it wants to confirm (e.g. the SCM upload file): resolves with the full saved path.
   window.bottlebookSaveFile = function(blob, name){ return saveExport(blob, name); };
+  window.bottlebookCopyFile = function(path){ return window.__TAURI__.core.invoke('copy_file_to_clipboard', {path: path}); };
   window.bottlebookRevealFile = function(path){
     return window.__TAURI__.core.invoke('reveal_in_folder', {path: path});
   };

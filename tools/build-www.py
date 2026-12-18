@@ -139,10 +139,14 @@ WA=r"""async function wa(phone,text){let p=String(phone||'').replace(/\D/g,'');i
   if(has)window.openExternal(app);else{toast('WhatsApp app not found - opening WhatsApp Web',4000);window.openExternal(web)}}"""
 rex(r"function wa\(phone,text\)\{.*?\},3000\)\}\n",WA+"\n")
 rep("if(navigator.canShare&&navigator.canShare({files:[file]}))","if(!window.IS_TAURI&&navigator.canShare&&navigator.canShare({files:[file]}))",2)
-rep("dlBlob(blob,d.no+'.pdf');toast('PDF downloaded. In the WhatsApp chat click the clip icon > Document and choose it.');wa(ph,msg)","dlBlob(blob,d.no+'.pdf');toast('PDF saved in Documents\\\\Manokshmi BottleBook Exports. In the WhatsApp chat click the clip icon > Document and choose it.',7000);wa(ph,msg)")
+rep("dlBlob(blob,d.no+'.pdf');toast('PDF downloaded. In the WhatsApp chat click the clip icon > Document and choose it.');wa(ph,msg)","""try{const full=await window.bottlebookSaveFile(blob,d.no+'.pdf');let copied=false;try{await window.bottlebookCopyFile(full);copied=true}catch(e){}
+    if(copied)toast('PDF copied. In the WhatsApp chat click the message box, press Ctrl+V, then Enter to send.',10000);
+    else{toast('PDF saved in Documents\\\\Manokshmi BottleBook Exports. In the chat click the clip icon > Document and choose it.',10000);window.bottlebookRevealFile&&window.bottlebookRevealFile(full).catch(()=>{})}}
+  catch(e){toast('Could not save the PDF: '+(e&&e.message||e),7000)}
+  wa(ph,msg)""")
 rep("toast('Image downloaded - attach it in WhatsApp')","toast('Image saved in Documents\\\\Manokshmi BottleBook Exports - attach it in WhatsApp',6000)")
 rex(r'<div class="note">Image: on a phone or supported browser.*?\(Websites cannot attach images to WhatsApp automatically\.\)</div>',
- '<div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\\\Manokshmi BottleBook Exports and WhatsApp opens - attach it with the clip icon. (WhatsApp does not allow another program to attach files by itself.)</div>')
+ '<div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\\\Manokshmi BottleBook Exports and copied - in the chat click the message box, press Ctrl+V, then Enter. (WhatsApp does not allow another program to send files by itself.)</div>')
 
 # ---- 7. thermal 80mm printing ----
 rep("function printDoc(id){","function printDocA4(id){")

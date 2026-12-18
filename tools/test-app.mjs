@@ -90,6 +90,12 @@ a.ev("db.settings.waMode='auto'");
 // -------- image / PDF of a bill (canvas stub) --------
 a.ev("window.__pdf=null;billPdfBlob(db.sales.find(x=>x.type==='invoice')).then(b=>{window.__pdf=b})"); await a.until(() => a.ev('window.__pdf') !== null, 3000);
 t('bill PDF is produced (canvas stubbed)', a.ev('window.__pdf') && a.ev('window.__pdf.size') > 200);
+// -------- WhatsApp PDF: saved, copied to the clipboard as a file, chat opened --------
+{ const inv = a.ev("db.sales.find(x=>x.type==='invoice').id"); a.calls.open.length = 0; a.calls.invoke.length = 0; a.waInstalled.v = true;
+  a.ev(`document.body.insertAdjacentHTML('beforeend','<input id="wphone" value="9800000001">')`);
+  await a.ev(`waPdf('${inv}')`); await a.until(() => a.calls.open.length > 0, 4000);
+  t('WhatsApp PDF: file saved in Exports and copied to the clipboard', a.calls.invoke.includes('copy_file_to_clipboard') && fs.readdirSync(path.join(a.docs, 'Manokshmi BottleBook Exports')).some(f => /\.pdf$/.test(f)));
+  t('WhatsApp PDF: chat opens and the user is told to press Ctrl+V', /^whatsapp:\/\//.test(a.calls.open[0] || '') && a.ev("document.getElementById('toast').textContent").includes('Ctrl+V')); }
 // -------- backup file / restore / checksums --------
 const txt = a.ev('backupObj()'); const parsed = a.ev(`parseBackup(${J(txt)})`);
 t('backup file round-trips', parsed.sales.length === a.ev('db.sales.length'));
@@ -122,6 +128,11 @@ a.destroy();
   t('rotation: 14 automatic files kept, newest present', auto.length === 14 && auto.some(f => f.includes(new Date().getFullYear())), auto.length);
   t('rotation: a file the owner put there is never deleted', files.includes('my-own-copy.json'));
   b.destroy(); cleanup(d2); }
+{ const d8 = tmpDir('pdf'); const b = await launch({dir: d8, licence: {}, invoke: {copy_file_to_clipboard: () => { throw new Error('clipboard busy'); }}}); await b.ready(); b.ev('sample()'); await b.settle();
+  b.ev(`document.body.insertAdjacentHTML('beforeend','<input id="wphone" value="9800000001">')`);
+  await b.ev(`waPdf(db.sales[0].id)`); await b.until(() => b.calls.open.length > 0, 4000);
+  t('WhatsApp PDF, clipboard unavailable: folder opened with the file selected, chat still opens', !!b.calls.revealed && /\.pdf$/.test(b.calls.revealed) && b.calls.open.length === 1 && b.ev("document.getElementById('toast').textContent").includes('clip icon'));
+  b.destroy(); cleanup(d8); }
 // -------- a database that cannot be opened: no writes, clear message --------
 { const d3 = tmpDir('bad'); const b = await launch({dir: d3, licence: {}, loadError: 'unable to open database file'}); await sleep(600);
   t('cannot open database: error screen, app does not start', /could not open your data/.test(b.w.document.body.textContent) && !b.ev('typeof READY!=="undefined"&&READY'));
