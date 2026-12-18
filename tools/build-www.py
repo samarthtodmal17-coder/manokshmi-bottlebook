@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Builds www/index.html (desktop app) from the browser edition of BottleBook.
+Usage: python3 tools/build-www.py <browser-edition.html> www/index.html
+Every replacement asserts that its anchor exists exactly once, so a changed source fails loudly."""
+import re,sys
+src,dst=sys.argv[1],sys.argv[2]
+s=open(src,encoding='utf-8').read()
+def rep(a,b,n=1):
+    global s
+    c=s.count(a)
+    assert c==n,(c,a[:90])
+    s=s.replace(a,b)
+def rex(pat,b,flags=re.S):
+    global s
+    m=re.findall(pat,s,flags);assert len(m)==1,(len(m),pat[:80])
+    s=re.sub(pat,lambda _:b,s,flags=flags)
+
+# ---- 0. branding / scripts ----
+rep("<title>Manokshmi BottleBook – Bottle Manufacturing Management</title>","<title>Manokshmi BottleBook</title>")
+rep("<script>\n/* ============ Core ============ */","<script src=\"sqlite-adapter.js\"></script>\n<script src=\"tauri-integration.js\"></script>\n<script>\n/* ============ Core ============ */")
+rep("<small>Manokshmi Technologies</small>","<small>Product of Manokshmi Technologies</small>")
+
+# ---- 1. persistence core ----
+rep("const KEY='manokshmi_bottlebook_v1';\n","")
+CORE=r"""let db=DEF();
+/* ============ Storage: SQLite file (bottlebook.db) through sqlite-adapter.js ============
+   Every record (sale, party, item ...) is one row; settings/counters/attendance/cost/log are 'meta' rows.
+   save() compares the data with what is already stored and writes only what changed (puts first, deletes after).
+   Nothing is written until the database has been read successfully (READY) - a failed load can never wipe data. */
+const ARRS=['parties','items','sales','purchases','payments','production','machines','moulds','downtime','maint','staff','advances','orders','expenses','trash'],METAK=['settings','counters','attendance','cost','log'];
+let DBH=null,READY=false,PERS={},PMETA={},saveWarn=false,dirtyT=null;
+function showSaveWarn(e){
+ saveWarn=true;let b=document.getElementById('saveWarn');
+ if(!b){b=document.createElement('div');b.id='saveWarn';b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99998;background:#b91c1c;color:#fff;padding:10px 14px;font:700 14px Arial,sans-serif;text-align:center;cursor:pointer';b.onclick=()=>{b.style.display='none'};document.body.appendChild(b)}
+ b.style.display='block';b.textContent='The last change could NOT be saved to the database ('+String(e&&e.message||e).slice(0,120)+'). The app keeps retrying. Do not switch the computer off - take a backup now (Settings). Click to hide.';
+ try{window.bottlebookPlog&&window.bottlebookPlog('SAVE FAILED: '+String(e&&e.message||e))}catch(_){}
+}
+function hideSaveWarn(){if(saveWarn){saveWarn=false;const b=document.getElementById('saveWarn');if(b)b.style.display='none'}}
+async function openDB(){
+ const T=window.__TAURI__;
+ if(!(T&&T.sql&&window.BottlebookSql))throw new Error('This program must be opened as the Manokshmi BottleBook desktop app, not as a web page.');
+ const d=await T.sql.load('sqlite:bottlebook.db');
+ DBH=BottlebookSql.create({execute:(q,p)=>d.execute(q,p),select:(q,p)=>d.select(q,p),close:()=>d.close()},{onError:showSaveWarn,onOk:hideSaveWarn});
+ window.BottlebookDB=DBH;await DBH.init();return DBH;
+}
+async function loadAll(){
+ await openDB();let bad=0;const o=DEF();PERS={};PMETA={};
+ for(const st of ARRS){const r=await DBH.getStore(st);o[st]=r.rows;bad+=r.bad;r.rows.forEach(x=>{PERS[st+'\u0001'+x.id]=JSON.stringify(x)})}
+ const m=await DBH.getStore('meta');bad+=m.bad;
+ m.rows.forEach(r=>{if(METAK.includes(r.id)&&r.v!==undefined){o[r.id]=r.v;PMETA[r.id]=JSON.stringify(r.v)}});
+ o.settings=Object.assign(DEF().settings,o.settings);o.counters=Object.assign(DEF().counters,o.counters);
+ o.trash.sort((x,y)=>String(y.t||'')<String(x.t||'')?-1:String(y.t||'')>String(x.t||'')?1:0);
+ db=o;
+ if(bad)setTimeout(()=>toast('Warning: '+bad+' damaged record(s) could not be read and were skipped. Restore a backup if something is missing.',9000),800);
+}
+function persistDiff(){
+ if(!READY||!DBH)return;
+ const seen={};
+ ARRS.forEach(st=>{if(!Array.isArray(db[st]))db[st]=[];db[st].forEach(r=>{if(!r||typeof r!=='object')return;if(!r.id)r.id=uid();const k=st+'\u0001'+r.id,j=JSON.stringify(r);seen[k]=1;if(PERS[k]!==j){PERS[k]=j;DBH.put(st,r.id,r)}})});
+ Object.keys(PERS).forEach(k=>{if(!seen[k]){const i=k.indexOf('\u0001');delete PERS[k];DBH.del(k.slice(0,i),k.slice(i+1))}});
+ METAK.forEach(m=>{if(db[m]===undefined)return;const j=JSON.stringify(db[m]);if(PMETA[m]!==j){PMETA[m]=j;DBH.put('meta',m,{id:m,v:db[m]})}});
+}
+const save=()=>{try{persistDiff()}catch(e){showSaveWarn(e)}
+ clearTimeout(dirtyT);dirtyT=setTimeout(()=>{window.bottlebookBackupSoon&&window.bottlebookBackupSoon()},10*60000)};
+window.__bottlebookFlush=()=>{try{persistDiff()}catch(e){}};"""
+rex(r"let db;\ntry\{db=Object\.assign\(DEF\(\).*?setTimeout\(backup,600\)\};",CORE)
+
+# ---- 2. startup lock moved into boot ----
+rep("if(db.settings.pin||db.settings.staffPin)$('#lock').style.display='flex';\n","")
+
+# ---- 3. replace IndexedDB mirror / snapshots ----
+SNAP=r"""/* ============ Data safety: daily snapshots (inside the database) ============ */
+const cyrb=s=>{let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677)}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return(4294967296*(2097151&h2)+(h1>>>0)).toString(36)};
+const cnts=o=>({sales:(o.sales||[]).length,purchases:(o.purchases||[]).length,parties:(o.parties||[]).length,items:(o.items||[]).length});
+const hasData=o=>(o.sales||[]).length+(o.purchases||[]).length+(o.parties||[]).length+(o.items||[]).length>0;
+const SNAPRE=/^snap-\d{4}-\d{2}-\d{2}$/;
+async function snapNow(id){if(!hasData(db))return;await DBH.put('kv','snap-info-'+id.slice(5),{id:'snap-info-'+id.slice(5),at:new Date().toISOString(),counts:cnts(db)});await DBH.put('kv',id,{id,at:new Date().toISOString(),data:JSON.stringify(db)})}
+async function dailySnap(){try{const id='snap-'+today();let ids=(await DBH.getIds('kv')).map(x=>x.id);if(!ids.includes(id))await snapNow(id);ids=(await DBH.getIds('kv')).map(x=>x.id).filter(x=>SNAPRE.test(x)).sort();
+  for(const k of ids.slice(0,Math.max(0,ids.length-10))){await DBH.del('kv','snap-info-'+k.slice(5));await DBH.del('kv',k)}}catch(e){try{window.bottlebookPlog('daily snapshot failed: '+(e&&e.message||e))}catch(_){}}}
+async function listSnaps(){const el=$('#snaps');if(!el)return;try{const ids=(await DBH.getIds('kv')).map(x=>x.id).filter(x=>SNAPRE.test(x)||x==='snap-before-restore').sort().reverse();
+  const rows=[];for(const k of ids){const inf=await DBH.getOne('kv','snap-info-'+k.slice(5)),c=(inf&&inf.counts)||{};rows.push([k==='snap-before-restore'?'Before the last restore':dmy(k.slice(5)),c.sales!=null?(c.sales+' sales, '+c.purchases+' purchases, '+c.parties+' parties'):'-',`<button class="sm sec" onclick="restoreSnap('${k}')">Restore</button>`])}
+  el.innerHTML=tbl(['Day','Contents',''],rows,'No daily snapshots yet (one is taken each day you open the app)');
+  const st=$('#stinfo');if(st){const v=window.bottlebookLicenseInfo&&window.bottlebookLicenseInfo();st.textContent='Last backup file: '+(db.settings.lastAuto?new Date(db.settings.lastAuto).toLocaleString('en-IN'):'-')+' | Licensed to: '+((v&&v.customerName)||'-')}}catch(e){el.innerHTML='<div class="note">Snapshots could not be read: '+esc(e&&e.message||e)+'</div>'}}
+async function applyData(o){
+ const d=Object.assign(DEF(),o);d.settings=Object.assign(DEF().settings,d.settings);d.counters=Object.assign(DEF().counters,d.counters);
+ await snapNow('snap-before-restore');await DBH.idle();READY=false;
+ const E=[];ARRS.forEach(st=>(d[st]||[]).forEach(r=>{if(r&&typeof r==='object'){if(!r.id)r.id=uid();E.push({store:st,id:r.id,obj:r})}}));
+ METAK.forEach(m=>{if(d[m]!==undefined)E.push({store:'meta',id:m,obj:{id:m,v:d[m]}})});
+ try{await DBH.replaceAll(E)}catch(e){READY=true;throw e}
+ toast('Restored - reloading...');setTimeout(()=>location.reload(),900)}
+async function restoreSnap(k){if(!confirm('Replace ALL current data with the snapshot of '+(k==='snap-before-restore'?'before the last restore':dmy(k.slice(5)))+'? Current data is saved as a snapshot first.'))return;
+  try{const x=await DBH.getOne('kv',k);if(!x||!x.data)throw new Error('snapshot not found');await applyData(JSON.parse(x.data))}catch(e){alert('Could not restore: '+(e&&e.message||e))}}
+"""
+rex(r"/\* ============ Data safety: IndexedDB mirror \+ snapshots ============ \*/.*?\n\(async\(\)=>\{try\{if\(navigator\.storage&&navigator\.storage\.persist\).*?\}catch\(e\)\{\}\}\)\(\);\n",SNAP)
+
+# ---- 4. backup / restore / wipe ----
+BK=r"""function backupObj(){const payload=JSON.stringify(db);return JSON.stringify({app:'manokshmi-bottlebook',v:1,at:new Date().toISOString(),counts:cnts(db),sum:cyrb(payload),payload})}
+function parseBackup(text){let o;try{o=JSON.parse(text)}catch(e){throw new Error('Not a BottleBook backup file')}
+ if(o&&o.app==='manokshmi-bottlebook'&&typeof o.payload==='string'){if(cyrb(o.payload)!==o.sum)throw new Error('Backup file is damaged (checksum does not match). Do not use it - try another backup.');o=JSON.parse(o.payload)}
+ if(!(o&&Array.isArray(o.parties)&&Array.isArray(o.items)&&Array.isArray(o.sales)))throw new Error('Not a BottleBook backup file');return o}
+async function backup(){const name='BottleBook-'+(db.settings.company||'backup').replace(/[^\w]+/g,'-')+'-'+today()+'.json';
+ try{const full=await window.bottlebookSaveFile(new Blob([backupObj()],{type:'application/json'}),name);db.settings.lastBackup=new Date().toISOString();save();toast('Backup saved: '+full+' - copy it to a pen drive',7000)}catch(e){toast('Could not save the backup: '+(e&&e.message||e),7000)}}
+function restore(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{let o;try{o=parseBackup(r.result)}catch(e){alert(e.message||'Not a valid backup file');el.value='';return}
+  if(!confirm('Replace all current data with this backup ('+(o.sales||[]).length+' sales, '+(o.parties||[]).length+' parties)?\nA safety snapshot of the current data is kept.')){el.value='';return}
+  try{await applyData(o)}catch(e){alert('Restore failed, nothing was changed: '+(e&&e.message||e))}};r.readAsText(f)}
+async function wipe(){if(!confirm('Erase ALL data? A safety backup is saved first.')||!confirm('Really erase everything?'))return;
+ if(hasData(db)){try{await window.bottlebookBackupNow()}catch(e){alert('Erase cancelled: could not save a safety backup first ('+(e&&e.message||e)+')');return}}
+ try{await snapNow('snap-before-restore');await DBH.idle();READY=false;await DBH.replaceAll([]);toast('Erased - reloading...');setTimeout(()=>location.reload(),900)}catch(e){READY=true;alert('Erase failed: '+(e&&e.message||e))}}
+window.__bottlebookBackupText=()=>Promise.resolve(backupObj());
+window.__bottlebookStats=()=>({records:ARRS.filter(x=>x!=='trash').reduce((n,x)=>n+(db[x]||[]).length,0)});
+window.__bottlebookBackupDone=()=>{db.settings.lastAuto=new Date().toISOString();save();if($('#stinfo'))listSnaps()};
+window.__bottlebookToast=m=>toast(m,5000);
+"""
+rex(r"function backup\(\)\{localStorage\.setItem\('bb_lastbk'.*?\nfunction wipe\(\)\{[^\n]*\n",BK)
+
+# ---- 5. settings panel text ----
+rep("<h3>Automatic snapshots (last 10 days, kept inside this browser)</h3>","<h3>Daily snapshots (last 10 days, kept inside the database)</h3>")
+rep("""<p class="note">Data is stored in this browser/computer only. Take a backup every day and keep a copy on a pen drive or WhatsApp to yourself.</p>
+  <div class="bar"><button onclick="backup()">Download backup</button>""","""<p class="note">Your data is in a database file on this computer. An automatic backup file is saved every day, whenever you close the app and a few minutes after changes, in <b>Documents\\Manokshmi BottleBook Backups</b> (last 14 days kept). <b>Copy that folder to a pen drive or Google Drive now and then</b> - a backup on the same computer cannot protect against a dead disk.</p>
+  <div class="bar"><button onclick="window.bottlebookBackupNow().then(f=>toast('Backup saved in Documents\\\\Manokshmi BottleBook Backups',4000)).catch(e=>toast('Backup failed: '+(e&&e.message||e),6000))">Backup now</button><button class="sec" onclick="window.bottlebookRevealBackups().catch(e=>toast('Could not open the folder: '+(e&&e.message||e),4000))">Open backup folder</button><button class="sec" onclick="backup()">Save backup file...</button>""")
+rep("""<button class="sec" onclick="sample()">Load sample data (demo)</button>""","""<button class="sec" onclick="sample()">Load sample data (demo)</button>""")
+# autoBackup selector -> paper selector
+rex(r'<div class="fld"><label>[^<]*</label><select onchange="db\.settings\.autoBackup=this\.value;save\(\)">.*?</select></div>',
+ "<div class=\"fld\"><label>Bill paper (Print button)</label><select onchange=\"db.settings.paper=this.value;save()\"><option value=\"a4\" ${s.paper!=='thermal'?'selected':''}>A4 sheet</option><option value=\"thermal\" ${s.paper==='thermal'?'selected':''}>Thermal roll 80mm</option></select></div>")
+rep("autoBackup:'no',","paper:'a4',")
+# app / licence / updates panel
+rep("${methodsPanel()}${termsPanel()}","${appPanel()}${methodsPanel()}${termsPanel()}")
+rep("/* ============ Settings ============ */","""/* ============ Settings ============ */
+function appPanel(){const v=window.bottlebookLicenseInfo&&window.bottlebookLicenseInfo();
+  return `<div class="panel"><h3 style="margin-top:0">This app</h3><div class="note" style="margin-bottom:8px">Version ${esc(window.BOTTLEBOOK_VERSION||'')} | Licensed to: ${esc((v&&v.customerName)||'-')} ${v&&v.tier?'('+esc(v.tier)+')':''} | Support: 7030600711</div>
+  <div class="bar"><button class="sec" onclick="window.bottlebookCheckUpdate&&window.bottlebookCheckUpdate(true)">Check for updates</button><button class="sec" onclick="window.bottlebookCheckWa().then(ok=>{toast(ok?'WhatsApp app found':'WhatsApp app not found - WhatsApp Web will be used',4000)})">Check WhatsApp app</button></div></div>`}""")
+
+# ---- 6. WhatsApp: desktop launcher ----
+WA=r"""async function wa(phone,text){let p=String(phone||'').replace(/\D/g,'');if(p.length>10)p=p.slice(-10);const n=p?'91'+p:'',q=encodeURIComponent(text),mode=db.settings.waMode||'auto',
+  app='whatsapp://send?'+(n?'phone='+n+'&':'')+'text='+q,web='https://web.whatsapp.com/send?'+(n?'phone='+n+'&':'')+'text='+q;
+  if(mode==='web'){window.openExternal(web);return}
+  if(mode==='app'){window.openExternal(app);return}
+  let has=false;try{has=await window.bottlebookCheckWa()}catch(e){}
+  if(has)window.openExternal(app);else{toast('WhatsApp app not found - opening WhatsApp Web',4000);window.openExternal(web)}}"""
+rex(r"function wa\(phone,text\)\{.*?\},3000\)\}\n",WA+"\n")
+rep("if(navigator.canShare&&navigator.canShare({files:[file]}))","if(!window.IS_TAURI&&navigator.canShare&&navigator.canShare({files:[file]}))",2)
+rep("dlBlob(blob,d.no+'.pdf');toast('PDF downloaded. In the WhatsApp chat click the clip icon > Document and choose it.');wa(ph,msg)","dlBlob(blob,d.no+'.pdf');toast('PDF saved in Documents\\\\Manokshmi BottleBook Exports. In the WhatsApp chat click the clip icon > Document and choose it.',7000);wa(ph,msg)")
+rep("toast('Image downloaded - attach it in WhatsApp')","toast('Image saved in Documents\\\\Manokshmi BottleBook Exports - attach it in WhatsApp',6000)")
+rex(r'<div class="note">Image: on a phone or supported browser.*?\(Websites cannot attach images to WhatsApp automatically\.\)</div>',
+ '<div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\\\Manokshmi BottleBook Exports and WhatsApp opens - attach it with the clip icon. (WhatsApp does not allow another program to attach files by itself.)</div>')
+
+# ---- 7. thermal 80mm printing ----
+rep("function printDoc(id){","function printDocA4(id){")
+rep("""Authorised signatory</div>`}</div>`;
+  window.print();
+}""","""Authorised signatory</div>`}</div>`;
+  printNow('a4');
+}""")
+THERM=r"""
+function thermalHtml(d){
+  const p=byId(db.parties,d.partyId)||{},s=db.settings,isC=d.type==='challan',ig=d.igst;
+  const c=isC?null:calc(d.lines,ig),due=isC?0:num(d.total)-num(d.paid),showQR=d.type==='invoice'&&upiOn()&&due>0.5;
+  const title=({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type];
+  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='return'?'Refunded':'';
+  const L=(a,b,cls)=>`<div class="tl ${cls||''}"><span>${a}</span><span>${b}</span></div>`;
+  const rows=d.lines.map(l=>{const it=byId(db.items,l.itemId)||{};return `<div class="tn">${esc(it.name)}${it.hsn&&!isC?' ('+esc(it.hsn)+')':''}</div>`+L(qf(l.qty)+' '+esc(it.unit)+(isC?'':' x '+num(l.rate).toFixed(2)),isC?'':(num(l.qty)*num(l.rate)).toFixed(2))}).join('');
+  return `<div class="th"><div class="tc"><b class="tbig">${esc(s.company)}</b><br>${esc(s.address)}<br>${s.gstin?'GSTIN: '+esc(s.gstin)+'<br>':''}${s.phone?'Mob: '+esc(s.phone):''}</div><div class="tc tb" style="margin-top:3px">${title}</div><hr>
+  ${L('No: '+esc(d.no),dmy(d.date))}<div>Party: ${esc(p.name||'')}</div>${p.gstin?'<div>GSTIN: '+esc(p.gstin)+'</div>':''}${d.vehicle?'<div>Vehicle: '+esc(d.vehicle)+'</div>':''}<hr>
+  ${rows}<hr>
+  ${isC?'<div class="tc">Receiver sign: ____________</div>':L('Taxable',c.taxable.toFixed(2))+(ig?L('IGST',c.igst.toFixed(2)):L('CGST',c.cgst.toFixed(2))+L('SGST',c.sgst.toFixed(2)))+L('Round off',c.round.toFixed(2))+L('TOTAL','Rs '+c.total.toFixed(2),'tb tbig')+(lab?(d.pays||[]).map(x=>L(lab+' '+dmy(x.date),num(x.amount).toFixed(2))).join(''):'')+((d.type==='invoice'||d.type==='order')?L('Balance due',due.toFixed(2),'tb'):'')}
+  ${showQR?`<hr><div class="tc">${qrSvg(upiLink(qrAmt(d),d.no),150)}<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:''}
+  <hr><div class="tc">Thank you!<br><small>Product of Manokshmi Technologies</small></div></div>`}
+function printNow(mode){const st=document.getElementById('pgs')||document.head.appendChild(Object.assign(document.createElement('style'),{id:'pgs'}));
+  st.textContent=mode==='thermal'?'@page{size:80mm auto;margin:2mm}':'';document.body.classList.toggle('pth',mode==='thermal');window.print()}
+window.addEventListener('afterprint',()=>{const st=document.getElementById('pgs');if(st)st.textContent='';document.body.classList.remove('pth')});
+function printDoc(id,mode){mode=mode||db.settings.paper||'a4';if(mode==='thermal'){const d=docOf(id);if(!d)return;$('#pa').innerHTML=thermalHtml(d);printNow('thermal')}else printDocA4(id)}
+"""
+rep("\n/* ============ Expenses & Log ============ */",THERM+"\n/* ============ Expenses & Log ============ */")
+rep("""@media print{body{background:#fff}""",""".th{width:72mm;font:12px/1.35 Consolas,'Courier New',monospace;color:#000}.th .tl{display:flex;justify-content:space-between;gap:6px}.th .tc{text-align:center}.th .tb{font-weight:700}.th .tbig{font-size:15px}.th .tn{margin-top:2px}.th hr{border:0;border-top:1px dashed #000;margin:4px 0}.th svg{width:34mm;height:34mm}.th small{font-size:10px}
+@media print{body{background:#fff}""")
+rep("""<button class="sm" onclick="printDoc('${d.id}')">Print</button>""","""<button class="sm" onclick="printDoc('${d.id}')">Print</button> <button class="sm sec" onclick="printDoc('${d.id}','thermal')">80mm</button>""",2)
+
+# ---- 8. boot ----
+BOOT=r"""(async function boot(){
+ try{
+  if(!window.IS_TAURI)throw new Error('This program must be opened as the Manokshmi BottleBook desktop app, not as a web page.');
+  await window.ensureLicensed();          // licence first: an unlicensed copy never reads the data
+  await loadAll();
+ }catch(e){
+  document.body.innerHTML='<div style="max-width:520px;margin:60px auto;padding:24px;background:#fff;border:1px solid #d5dbe0;border-radius:6px;font-family:Arial,sans-serif;color:#16212a"><h2 style="margin-top:0">BottleBook could not open your data</h2><p>Nothing has been changed or deleted. Close the app and open it again. If this message comes back, call support on <b>7030600711</b> and tell them this text:</p><pre style="white-space:pre-wrap;background:#eef1f3;padding:10px;border-radius:4px">'+String(e&&e.message||e).replace(/[<>&]/g,'')+'</pre></div>';
+  return}
+ if('BroadcastChannel' in window){const bc=new BroadcastChannel('bottlebook');const busy=await new Promise(r=>{const t=setTimeout(()=>r(false),500);bc.addEventListener('message',e=>{if(e.data==='busy'){clearTimeout(t);r(true)}});bc.postMessage('hello')});
+  if(busy){document.body.innerHTML='<div style="max-width:520px;margin:60px auto;padding:24px;background:#fff;border:1px solid #d5dbe0;border-radius:6px;font-family:Arial,sans-serif"><h2 style="margin-top:0">BottleBook is already open in another window</h2><p>Using it in two windows at once can overwrite data. Close this window and use the one that is already open.</p><button onclick="location.reload()">Try again</button></div>';return}
+  bc.onmessage=e=>{if(e.data==='hello')bc.postMessage('busy')}}
+ READY=true;
+ if(db.settings.pin||db.settings.staffPin)$('#lock').style.display='flex';
+ loadSeals();render();
+ await dailySnap();
+ window.bottlebookStartDesktopServices&&window.bottlebookStartDesktopServices();
+})();
+</script>"""
+rex(r"loadSeals\(\);render\(\);\nif\(localStorage\.getItem\('bb_lastbk'\).*?\n</script>",BOOT)
+open(dst,'w',encoding='utf-8').write(s)
+print('built',dst,len(s))
