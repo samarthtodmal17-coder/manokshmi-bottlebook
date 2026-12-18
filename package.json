@@ -1,12 +1,12 @@
 {
   "name": "manokshmi-bottlebook",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "test": "node --no-warnings tools/test-adapter.mjs && node --no-warnings tools/test-crash.mjs && node --no-warnings tools/test-upgrade.mjs && node --no-warnings tools/test-versions.mjs && node --no-warnings tools/test-app.mjs && node --no-warnings tools/test-app-crash.mjs && node --no-warnings tools/test-licence.mjs"
+    "test": "node --no-warnings tools/test-adapter.mjs && node --no-warnings tools/test-crash.mjs && node --no-warnings tools/test-upgrade.mjs && node --no-warnings tools/test-versions.mjs && node --no-warnings tools/test-app.mjs && node --no-warnings tools/test-po.mjs && node --no-warnings tools/test-app-crash.mjs && node --no-warnings tools/test-licence.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

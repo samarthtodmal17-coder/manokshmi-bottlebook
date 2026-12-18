@@ -179,6 +179,87 @@ rep("""@media print{body{background:#fff}""",""".th{width:72mm;font:12px/1.35 Co
 @media print{body{background:#fff}""")
 rep("""<button class="sm" onclick="printDoc('${d.id}')">Print</button>""","""<button class="sm" onclick="printDoc('${d.id}')">Print</button> <button class="sm sec" onclick="printDoc('${d.id}','thermal')">80mm</button>""",2)
 
+# ---- 7b. purchase orders (version 0.1.2) ----
+import os
+PO=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'po-module.js'),encoding='utf-8').read()
+rep("\n/* ============ Costing ============ */","\n"+PO+"\n/* ============ Costing ============ */")
+# data model
+rep("orders:[],expenses:[],","orders:[],pos:[],expenses:[],")
+rep("counters:{sale:0,pur:0,ch:0,ord:0,quo:0,cn:0}","counters:{sale:0,pur:0,ch:0,ord:0,quo:0,cn:0,po:0}")
+rep("chPrefix:'CH-',","chPrefix:'CH-',poPrefix:'PO-',poPay:'',poTerms:'Supply strictly as per the quantity, rate and specification on this order. Quote the PO number on your challan and bill. Goods that do not match the order may be rejected.',")
+rep("'orders','expenses','trash'],METAK","'orders','pos','expenses','trash'],METAK")
+rep("function migrate(){[db.sales,db.purchases,db.orders]","function migrate(){[db.sales,db.purchases,db.orders,db.pos]")
+rep("const anyDoc=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.purchases,id);","const anyDoc=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.purchases,id)||byId(db.pos,id);")
+rep("const docOf=id=>byId(db.sales,id)||byId(db.orders,id);","const docOf=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.pos,id);")
+rep("const colOf=t=>t==='purchase'?db.purchases:","const colOf=t=>t==='po'?db.pos:t==='purchase'?db.purchases:")
+rep("purchase:['pur','purPrefix'],","purchase:['pur','purPrefix'],po:['po','poPrefix'],")
+rep("purchase:'Purchase',order:'Sale Order'","purchase:'Purchase',po:'Purchase Order',order:'Sale Order'")
+# ledger and balances: advance on a PO is a payment to the supplier; the part adjusted into a bill is counted once
+rep("db.purchases.forEach(d=>{if(d.partyId===pid)b-=num(d.total)-num(d.paid)});","db.purchases.forEach(d=>{if(d.partyId===pid)b-=num(d.total)-num(d.paid)+poAdvIn(d)});\n  db.pos.forEach(d=>{if(d.partyId===pid)b+=poPaid(d)});")
+rep("const pe=(d,lab,dir)=>(d.pays||[]).forEach(","const pe=(d,lab,dir)=>(d.pays||[]).filter(x=>!x.fromPo).forEach(")
+rep("  db.payments.forEach(x=>{if(x.partyId===pid)ev.push(","  db.pos.forEach(d=>{if(d.partyId===pid)pe(d,'Advance paid against','out')});\n  db.payments.forEach(x=>{if(x.partyId===pid)ev.push(")
+# daily cash: PO advances count on the day paid; the adjusted copy inside a bill is not counted again
+rep("+pd(db.purchases,d)+pd(db.sales.filter(x=>x.type==='return'),d)","+pd2(db.purchases,d)+pd(db.pos,d)+pd(db.sales.filter(x=>x.type==='return'),d)")
+rep("const pd=(arr,dt)=>arr.reduce(","const pd2=(arr,dt)=>arr.reduce((a,x)=>a+(x.pays||[]).filter(z=>z.date===dt&&!z.fromPo).reduce((b,z)=>b+num(z.amount),0),0);\n  const pd=(arr,dt)=>arr.reduce(")
+# checks and guards
+rep("db.sales.concat(db.purchases,db.orders).forEach(","db.sales.concat(db.purchases,db.orders,db.pos).forEach(")
+rep("db.purchases.some(d=>d.partyId===id)||db.payments.some","db.purchases.some(d=>d.partyId===id)||db.pos.some(d=>d.partyId===id)||db.payments.some")
+rep("db.sales.concat(db.purchases).some(d=>d.lines.some(l=>l.itemId===id))","db.sales.concat(db.purchases,db.pos).some(d=>d.lines.some(l=>l.itemId===id))")
+# navigation
+rep("['purch','','Purchase'],","['purch','','Purchase'],['po','','Purchase Orders'],")
+rep("purch:vPurch,","purch:vPurch,po:vPO,")
+# settings
+rep("${f('purPrefix','Purchase prefix')}","${f('purPrefix','Purchase prefix')}${f('poPrefix','Purchase order prefix')}${f('poPay','Default payment terms on purchase orders')}${f('poTerms','Terms printed on purchase orders',1)}")
+# items: quantity on order
+rep("inr(Math.max(0,s)*num(i.rate)),`<button","poOO(i.id),inr(Math.max(0,s)*num(i.rate)),`<button")
+rep("'Stock','Value','Actions'","'Stock','On order','Value','Actions'")
+# purchase list shows the PO number
+rep("esc(d.billNo||''),inr(d.total),inr(d.paid)","esc(d.billNo||'')+(d.poNo?' <span class=\"badge\">'+esc(d.poNo)+'</span>':''),inr(d.total),inr(d.paid)")
+# dashboard
+rep("""  </div>
+  <div class="grid2"><div class="panel"><h3 style="margin-top:0">Sales vs Purchase""","""   <div class="card"><div class="l">Open purchase orders</div><div class="v">${db.pos.filter(poLive).length}</div><div class="s">${inr(db.pos.filter(poLive).reduce((a,d)=>a+poPendVal(d),0))} to receive${db.pos.some(poOverdue)?' · '+db.pos.filter(poOverdue).length+' overdue':''}</div></div>
+  </div>
+  <div class="grid2"><div class="panel"><h3 style="margin-top:0">Sales vs Purchase""")
+# export button
+rep("""<button class="sec" onclick="expPur()">Purchase register</button>""","""<button class="sec" onclick="expPur()">Purchase register</button><button class="sec" onclick="expPO()">Purchase orders</button>""")
+# forms
+rep("function pickParty(v){D.partyId=v;","function pickParty(v){{const po=D.poId&&byId(db.pos,D.poId);if(po&&po.partyId!==v){D.poId='';D.poNo='';D.pays=(D.pays||[]).filter(x=>!x.fromPo)}}D.partyId=v;")
+rep("const t=D.type,isP=t==='purchase',","const t=D.type,isP=t==='purchase'||t==='po',")
+rep("const third=isP?","const third=t==='po'?`<label>Expected delivery date</label><input type=\"date\" value=\"${esc(D.delivery)}\" onchange=\"D.delivery=this.value\">`:isP?")
+rep("${isP?'Payments made':","${t==='po'?'Advance paid to supplier (optional)':isP?'Payments made':")
+rep("""   <div class="fld">${third}</div></div>
+   <div class="tw">""","""   <div class="fld">${third}</div></div>
+   ${t==='po'?poFields():poPurchaseBox()}
+   <div class="tw">""")
+rep("  window._dirty=true;drawDoc();\n}\nfunction drawDoc(){","  if(t==='po'&&!ex){D.state='Draft';D.delivery=addDays(today(),7);D.ptext=db.settings.poPay||'';D.dtext='';D.ref=''}\n  window._dirty=true;drawDoc();\n}\nfunction drawDoc(){")
+rep("if(it){D.lines[i].rate=it.rate||'';D.lines[i].gst=it.gst}","if(it){D.lines[i].rate=(D.type==='po'&&lastRate(id,D.partyId))||it.rate||'';D.lines[i].gst=it.gst}")
+# saving: keep advance links, trim them to the bill, check against the PO
+rep("(D.pays||[]).filter(x=>num(x.amount)>0).map(x=>({id:x.id||uid(),date:x.date||D.date,amount:num(x.amount),mode:x.mode||'Cash',note:x.note||''}));","(D.pays||[]).filter(x=>num(x.amount)>0).map(x=>Object.assign({id:x.id||uid(),date:x.date||D.date,amount:num(x.amount),mode:x.mode||'Cash',note:x.note||''},x.fromPo?{fromPo:x.fromPo,srcPay:x.srcPay}:{}));\n  if(t==='purchase'&&D.poId)poTrimAdv(D);")
+rep("  const fo=D.fromOrder;delete D.fromOrder;","  if(!poSaveCheck(D))return;\n  const fo=D.fromOrder;delete D.fromOrder;")
+# paying an advance on a PO
+rep("(d.type==='purchase'?'Pay supplier - ':","(d.type==='purchase'?'Pay supplier - ':d.type==='po'?'Advance to supplier - ':")
+rep("if(d.type!=='purchase'&&p.phone&&confirm('Send receipt on WhatsApp?'))","if(d.type!=='purchase'&&d.type!=='po'&&p.phone&&confirm('Send receipt on WhatsApp?'))")
+# print / image / PDF / WhatsApp
+rep("({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})","({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',po:'PURCHASE ORDER',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})",3)
+rep("const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='return'?'Refunded':'';","const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='po'?'Advance paid':d.type==='return'?'Refunded':'';",3)
+rep("<td><b>Party:</b> ${esc(p.name)}","<td><b>${d.type==='po'?'Supplier':'Party'}:</b> ${esc(p.name)}")
+rep("${d.type==='invoice'||d.type==='order'?'<br>Balance: '+due.toFixed(2):''}","${d.type==='invoice'||d.type==='order'||d.type==='po'?'<br>Balance: '+due.toFixed(2):''}")
+rep("<p style=\"font-size:11px\"><b>Terms:</b> ${esc(s.terms)}</p>","${d.type==='po'?poTermsHtml(d):`<p style=\"font-size:11px\"><b>Terms:</b> ${esc(s.terms)}</p>`}")
+rep("<div>Party: ${esc(p.name||'')}</div>","<div>${d.type==='po'?'Supplier':'Party'}: ${esc(p.name||'')}</div>")
+rep("((d.type==='invoice'||d.type==='order')?L('Balance due'","((d.type==='invoice'||d.type==='order'||d.type==='po')?L('Balance due'")
+rep("T('BILL TO',30,116","T(d.type==='po'?'SUPPLIER':'BILL TO',30,116")
+rep("if(d.type==='invoice'||d.type==='order'){T(d.type==='order'?'Balance':'Balance due'","if(d.type==='invoice'||d.type==='order'||d.type==='po'){T(d.type==='order'||d.type==='po'?'Balance':'Balance due'")
+rep("wrapT(x,'Terms: '+(s.terms||''),840,'11px Arial')","wrapT(x,d.type==='po'?poTermsText(d):'Terms: '+(s.terms||''),840,'11px Arial')")
+rep("function billText(d){const s=db.settings,p=byId(db.parties,d.partyId)||{},isC=d.type==='challan';","function billText(d){if(d.type==='po')return poText(d);const s=db.settings,p=byId(db.parties,d.partyId)||{},isC=d.type==='challan';")
+rep("function waText(id){wa(","function waText(id){poSent(id);wa(")
+rep("async function waImage(id){const d=docOf(id),","async function waImage(id){poSent(id);const d=docOf(id),")
+rep("async function waPdf(id){const d=docOf(id),","async function waPdf(id){poSent(id);const d=docOf(id),")
+rep("function printDoc(id,mode){mode=mode||db.settings.paper||'a4';","function printDoc(id,mode){poSent(id);mode=mode||db.settings.paper||'a4';")
+# purchase orders: no "how to pay us" block, wider quantity box
+rep("${methodLines().length?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}","${methodLines().length&&d.type!=='po'?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}")
+rep("{const ml=methodLines();if(ml.length){ly+=10;","{const ml=methodLines();if(ml.length&&d.type!=='po'){ly+=10;")
+rep("<td style=\"width:90px\"><input type=\"number\" step=\"any\" value=\"${esc(l.qty)}\"","<td style=\"width:120px\"><input type=\"number\" step=\"any\" value=\"${esc(l.qty)}\"")
+
 # ---- 8. boot ----
 BOOT=r"""(async function boot(){
  try{

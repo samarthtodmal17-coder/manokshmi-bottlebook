@@ -97,14 +97,14 @@ svg.ch text{fill:var(--mut);font-size:10px}
 <script src="tauri-integration.js"></script>
 <script>
 /* ============ Core ============ */
-const DEF=()=>({settings:{company:'Your Bottle Company',gstin:'',address:'',phone:'',state:'Maharashtra',invPrefix:'INV-',ordPrefix:'ORD-',quoPrefix:'QT-',cnPrefix:'CN-',lockDays:0,waMode:'auto',defPayTerms:'',methods:[{id:'cash',name:'Cash',on:true,details:''},{id:'upi',name:'UPI',on:true,details:''},{id:'bank',name:'Bank transfer',on:true,details:''},{id:'cheque',name:'Cheque',on:true,details:''}],payTerms:[{id:'full',name:'100% on delivery',stages:[{label:'On delivery',pct:100}]},{id:'half',name:'50% advance + 50% on delivery',stages:[{label:'Advance',pct:50},{label:'On delivery',pct:50}]},{id:'adv',name:'100% advance',stages:[{label:'Advance',pct:100}]},{id:'three',name:'30% advance, 40% on dispatch, 30% after 15 days',stages:[{label:'Advance',pct:30},{label:'On dispatch',pct:40},{label:'After 15 days',pct:30}]}],upi:'',stamp:'',sign:'',showSeal:'yes',pin:'',staffPin:'',paper:'a4',purPrefix:'PUR-',chPrefix:'CH-',bank:'',terms:'Goods once sold will not be taken back. Subject to local jurisdiction.'},
-parties:[],items:[],sales:[],purchases:[],payments:[],production:[],machines:[],moulds:[],downtime:[],maint:[],staff:[],attendance:{},advances:[],orders:[],expenses:[],log:[],trash:[],counters:{sale:0,pur:0,ch:0,ord:0,quo:0,cn:0}});
+const DEF=()=>({settings:{company:'Your Bottle Company',gstin:'',address:'',phone:'',state:'Maharashtra',invPrefix:'INV-',ordPrefix:'ORD-',quoPrefix:'QT-',cnPrefix:'CN-',lockDays:0,waMode:'auto',defPayTerms:'',methods:[{id:'cash',name:'Cash',on:true,details:''},{id:'upi',name:'UPI',on:true,details:''},{id:'bank',name:'Bank transfer',on:true,details:''},{id:'cheque',name:'Cheque',on:true,details:''}],payTerms:[{id:'full',name:'100% on delivery',stages:[{label:'On delivery',pct:100}]},{id:'half',name:'50% advance + 50% on delivery',stages:[{label:'Advance',pct:50},{label:'On delivery',pct:50}]},{id:'adv',name:'100% advance',stages:[{label:'Advance',pct:100}]},{id:'three',name:'30% advance, 40% on dispatch, 30% after 15 days',stages:[{label:'Advance',pct:30},{label:'On dispatch',pct:40},{label:'After 15 days',pct:30}]}],upi:'',stamp:'',sign:'',showSeal:'yes',pin:'',staffPin:'',paper:'a4',purPrefix:'PUR-',chPrefix:'CH-',poPrefix:'PO-',poPay:'',poTerms:'Supply strictly as per the quantity, rate and specification on this order. Quote the PO number on your challan and bill. Goods that do not match the order may be rejected.',bank:'',terms:'Goods once sold will not be taken back. Subject to local jurisdiction.'},
+parties:[],items:[],sales:[],purchases:[],payments:[],production:[],machines:[],moulds:[],downtime:[],maint:[],staff:[],attendance:{},advances:[],orders:[],pos:[],expenses:[],log:[],trash:[],counters:{sale:0,pur:0,ch:0,ord:0,quo:0,cn:0,po:0}});
 let db=DEF();
 /* ============ Storage: SQLite file (bottlebook.db) through sqlite-adapter.js ============
    Every record (sale, party, item ...) is one row; settings/counters/attendance/cost/log are 'meta' rows.
    save() compares the data with what is already stored and writes only what changed (puts first, deletes after).
    Nothing is written until the database has been read successfully (READY) - a failed load can never wipe data. */
-const ARRS=['parties','items','sales','purchases','payments','production','machines','moulds','downtime','maint','staff','advances','orders','expenses','trash'],METAK=['settings','counters','attendance','cost','log'];
+const ARRS=['parties','items','sales','purchases','payments','production','machines','moulds','downtime','maint','staff','advances','orders','pos','expenses','trash'],METAK=['settings','counters','attendance','cost','log'];
 let DBH=null,READY=false,PERS={},PMETA={},saveWarn=false,dirtyT=null;
 function showSaveWarn(e){
  saveWarn=true;let b=document.getElementById('saveWarn');
@@ -190,7 +190,8 @@ function stock(id){const it=byId(db.items,id);let s=num(it&&it.opening);
   db.production.forEach(p=>{if(p.inItem===id)s-=num(p.inQty);if(p.outItem===id)s+=num(p.good)});return s}
 function bal(pid){const p=byId(db.parties,pid);if(!p)return 0;let b=num(p.opening);
   db.sales.forEach(d=>{if(d.partyId===pid&&d.type==='invoice')b+=num(d.total)-num(d.paid);if(d.partyId===pid&&d.type==='return')b-=num(d.total)-num(d.paid)});
-  db.purchases.forEach(d=>{if(d.partyId===pid)b-=num(d.total)-num(d.paid)});
+  db.purchases.forEach(d=>{if(d.partyId===pid)b-=num(d.total)-num(d.paid)+poAdvIn(d)});
+  db.pos.forEach(d=>{if(d.partyId===pid)b+=poPaid(d)});
   db.orders.forEach(d=>{if(d.partyId===pid&&d.type==='order'&&d.status!=='Invoiced')b-=num(d.paid)});
   db.payments.forEach(x=>{if(x.partyId===pid)b+=x.dir==='in'?-num(x.amount):num(x.amount)});return b}
 function calc(lines,igst){let tx=0,g=0;lines.forEach(l=>{const a=num(l.qty)*num(l.rate);tx+=a;g+=a*num(l.gst)/100});const raw=tx+g,total=Math.round(raw);
@@ -252,11 +253,12 @@ function pendingBills(pid){let r=bal(pid);const out=[];if(r<=0.005)return out;co
   db.sales.filter(d=>d.partyId===pid&&d.type==='invoice').sort((x,y)=>x.date<y.date?1:-1).forEach(d=>{if(r<=0.005)return;const due=Math.min(r,num(d.total)-num(d.paid));if(due<=0)return;out.push({no:d.no,date:d.date,total:num(d.total),due,age:Math.round((now-new Date(d.date))/864e5)});r-=due});
   if(r>0.005)out.push({no:'Opening / older balance',date:'',total:r,due:r,age:''});return out}
 function ledgerEvents(pid){const ev=[];
-  const pe=(d,lab,dir)=>(d.pays||[]).forEach(x=>{const t=lab+' '+d.no+' ('+x.mode+')'+(x.note?' '+x.note:'');ev.push(dir==='in'?{d:x.date,t,dr:0,cr:num(x.amount)}:{d:x.date,t,dr:num(x.amount),cr:0})});
+  const pe=(d,lab,dir)=>(d.pays||[]).filter(x=>!x.fromPo).forEach(x=>{const t=lab+' '+d.no+' ('+x.mode+')'+(x.note?' '+x.note:'');ev.push(dir==='in'?{d:x.date,t,dr:0,cr:num(x.amount)}:{d:x.date,t,dr:num(x.amount),cr:0})});
   db.sales.forEach(d=>{if(d.partyId!==pid)return;if(d.type==='invoice'){ev.push({d:d.date,t:'Sale '+d.no,dr:num(d.total),cr:0});pe(d,'Received against','in')}
     if(d.type==='return'){ev.push({d:d.date,t:'Credit note '+d.no,dr:0,cr:num(d.total)});pe(d,'Refund paid','out')}});
   db.purchases.forEach(d=>{if(d.partyId===pid){ev.push({d:d.date,t:'Purchase '+d.no,dr:0,cr:num(d.total)});pe(d,'Paid against','out')}});
   db.orders.forEach(d=>{if(d.partyId===pid&&d.type==='order'&&d.status!=='Invoiced')pe(d,'Advance against order','in')});
+  db.pos.forEach(d=>{if(d.partyId===pid)pe(d,'Advance paid against','out')});
   db.payments.forEach(x=>{if(x.partyId===pid)ev.push(x.dir==='in'?{d:x.date,t:'Received ('+x.mode+') '+(x.note||''),dr:0,cr:num(x.amount),pid:x.id}:{d:x.date,t:'Paid ('+x.mode+') '+(x.note||''),dr:num(x.amount),cr:0,pid:x.id})});
   return ev.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0)}
 function statementData(pid,from,to){const p=byId(db.parties,pid);let run=num(p.opening);const ev=ledgerEvents(pid),pre=ev.filter(e=>from&&e.d<from);pre.forEach(e=>{run+=e.dr-e.cr});
@@ -281,7 +283,7 @@ function emptyTrash(){if(confirm('Permanently remove everything in the recycle b
 function billLocked(d){const n=num(db.settings.lockDays);if(!n||!d||!d.date)return false;return (new Date(today())-new Date(d.date))/864e5>n}
 function checkData(){const I=[],seen={};
   db.parties.forEach(p=>{if(p.phone&&String(p.phone).replace(/\D/g,'').length<10)I.push('Party "'+p.name+'" has an incomplete mobile number (WhatsApp will not work)');if(p.gstin&&p.gstin.length!==15)I.push('Party "'+p.name+'" GSTIN is not 15 characters')});
-  db.sales.concat(db.purchases,db.orders).forEach(d=>{if(!byId(db.parties,d.partyId))I.push(d.no+': party is missing');d.lines.forEach(l=>{if(!byId(db.items,l.itemId))I.push(d.no+': an item is missing')});
+  db.sales.concat(db.purchases,db.orders,db.pos).forEach(d=>{if(!byId(db.parties,d.partyId))I.push(d.no+': party is missing');d.lines.forEach(l=>{if(!byId(db.items,l.itemId))I.push(d.no+': an item is missing')});
    if(d.type!=='challan'){const c=calc(d.lines,d.igst);if(Math.abs(c.total-num(d.total))>0.5)I.push(d.no+': saved total '+inr(d.total)+' differs from recalculated '+inr(c.total))}
    if(num(d.paid)>num(d.total)+0.5&&d.type!=='challan')I.push(d.no+': received/paid amount is more than the bill total');
    const k=d.type+d.no;if(seen[k])I.push('Duplicate number '+d.no);seen[k]=1});
@@ -291,16 +293,16 @@ function checkData(){const I=[],seen={};
   $('#md').innerHTML+=`<div class="bar"><span class="sp"></span><button onclick="closeM()">Close</button></div>`}
 
 /* ============ Part payments / advance on bills ============ */
-function migrate(){[db.sales,db.purchases,db.orders].forEach(a=>a.forEach(d=>{if(!d.pays)d.pays=num(d.paid)>0?[{id:uid(),date:d.date,amount:num(d.paid),mode:'Cash',note:'At billing'}]:[]}))}
-const anyDoc=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.purchases,id);
+function migrate(){[db.sales,db.purchases,db.orders,db.pos].forEach(a=>a.forEach(d=>{if(!d.pays)d.pays=num(d.paid)>0?[{id:uid(),date:d.date,amount:num(d.paid),mode:'Cash',note:'At billing'}]:[]}))}
+const anyDoc=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.purchases,id)||byId(db.pos,id);
 const qrAmt=d=>{const due=num(d.total)-num(d.paid),c=num(d.collect);if(c>0.5)return Math.min(c,due);const sc=schedule(d);if(sc){const n=sc.find(x=>x.status!=='paid');if(n)return Math.min(due,n.amt-n.applied)}return due};
 function addPay(pct){const c=calc(D.lines,isIgst(D.partyId)),sum=(D.pays||[]).reduce((a,x)=>a+num(x.amount),0);D.pays=D.pays||[];
   D.pays.push({id:uid(),date:today(),amount:pct===100?Math.max(0,c.total-sum):pct?Math.round(c.total*pct/100):'',mode:upiMode(),note:pct&&pct!==100?pct+'% received':''});drawDoc()}
 function setCollect(pct){const c=calc(D.lines,isIgst(D.partyId)),sum=(D.pays||[]).reduce((a,x)=>a+num(x.amount),0);D.collect=pct?Math.round(c.total*pct/100):'';drawDoc()}
 function billPay(id){const d=anyDoc(id),due=num(d.total)-num(d.paid),p=byId(db.parties,d.partyId)||{};
-  openForm((d.type==='purchase'?'Pay supplier - ':d.type==='order'?'Advance - ':'Receive payment - ')+esc(d.no),[{k:'date',l:'Date',t:'date',d:today()},{k:'amount',l:'Amount ₹ (balance on this bill: '+inr(due)+')',t:'number',d:due>0?qrAmt(d):''},{k:'mode',l:'Mode',t:'select',o:PM().map(x=>[x,x]),d:upiMode()},{k:'note',l:'Note'}],{},
+  openForm((d.type==='purchase'?'Pay supplier - ':d.type==='po'?'Advance to supplier - ':d.type==='order'?'Advance - ':'Receive payment - ')+esc(d.no),[{k:'date',l:'Date',t:'date',d:today()},{k:'amount',l:'Amount ₹ (balance on this bill: '+inr(due)+')',t:'number',d:due>0?qrAmt(d):''},{k:'mode',l:'Mode',t:'select',o:PM().map(x=>[x,x]),d:upiMode()},{k:'note',l:'Note'}],{},
   o=>{if(num(o.amount)<=0){alert('Enter amount');return false}d.pays=d.pays||[];d.pays.push({id:uid(),date:o.date,amount:num(o.amount),mode:o.mode,note:o.note});d.paid=d.pays.reduce((a,x)=>a+num(x.amount),0);d.collect=0;logA('Payment '+inr(o.amount)+' against '+d.no);save();
-   if(d.type!=='purchase'&&p.phone&&confirm('Send receipt on WhatsApp?'))wa(p.phone,`Dear ${p.name},\nReceived ${inr(o.amount)} (${o.mode}) on ${dmy(o.date)} against ${d.no}.\nBalance on this bill: ${inr(num(d.total)-d.paid)}\n${db.settings.company}`)})}
+   if(d.type!=='purchase'&&d.type!=='po'&&p.phone&&confirm('Send receipt on WhatsApp?'))wa(p.phone,`Dear ${p.name},\nReceived ${inr(o.amount)} (${o.mode}) on ${dmy(o.date)} against ${d.no}.\nBalance on this bill: ${inr(num(d.total)-d.paid)}\n${db.settings.company}`)})}
 function setWaCollect(id,v){const d=docOf(id);d.collect=num(v);save();const e=$('#wtxt');if(e)e.textContent=billText(d)}
 /* searchable long dropdowns */
 function enhSel(root){root.querySelectorAll('select').forEach(sel=>{if(sel.options.length<=8||sel.dataset.enh)return;sel.dataset.enh=1;
@@ -318,7 +320,7 @@ function schedule(d){const t=(db.settings.payTerms||[]).find(x=>x.id===d.terms);
 function schedHtml(d){const sc=schedule(d);if(!sc)return '<div class="note">No stages: the bill is due in full.</div>';
   return '<table><tbody>'+sc.map(r=>`<tr><td>${esc(r.label)} ${r.pct}%</td><td class="r">${inr(r.amt)}</td><td>${r.status==='paid'?'<span class="badge ok">Received</span>':r.status==='part'?'<span class="badge">Part '+inr(r.applied)+'</span>':'<span class="badge low">Due</span>'}</td></tr>`).join('')+'</tbody></table>'}
 function addStagePay(i){const sc=schedule({total:calc(D.lines,isIgst(D.partyId)).total,paid:0,terms:D.terms});if(!sc)return;const r=sc[i];D.pays=D.pays||[];D.pays.push({id:uid(),date:today(),amount:r.amt,mode:upiMode(),note:r.label+' '+r.pct+'%'});drawDoc()}
-function pickParty(v){D.partyId=v;if(D._new&&!D.termsSet&&['invoice','order','quote'].includes(D.type)){const pp=byId(db.parties,v);D.terms=(pp&&pp.terms)||db.settings.defPayTerms||''}drawDoc()}
+function pickParty(v){{const po=D.poId&&byId(db.pos,D.poId);if(po&&po.partyId!==v){D.poId='';D.poNo='';D.pays=(D.pays||[]).filter(x=>!x.fromPo)}}D.partyId=v;if(D._new&&!D.termsSet&&['invoice','order','quote'].includes(D.type)){const pp=byId(db.parties,v);D.terms=(pp&&pp.terms)||db.settings.defPayTerms||''}drawDoc()}
 function mSet(id,k,v){const m=byId(db.settings.methods,id);m[k]=v;save()}
 function mAdd(){openForm('Add payment method',[{k:'name',l:'Method name (e.g. Paytm, RTGS, Cash on delivery)',full:1},{k:'details',l:'Details shown on bill (optional)',full:1}],{},o=>{if(!o.name.trim()){alert('Enter a name');return false}db.settings.methods.push({id:'c_'+uid(),name:o.name.trim(),on:true,details:o.details});save()})}
 function mDel(id){if(confirm('Remove this method?')){db.settings.methods=db.settings.methods.filter(m=>m.id!==id);save();render()}}
@@ -383,10 +385,10 @@ function qrMatrix(text){
  applyMask(best);drawFmt(best);return M}
 function qrSvg(t,px){const M=qrMatrix(t),n=M.length,q=3;let d='';M.forEach((r,y)=>r.forEach((v,x)=>{if(v)d+=`M${x+q},${y+q}h1v1h-1z`}));return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n+2*q} ${n+2*q}" width="${px}" height="${px}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`}
 const upiLink=(due,no)=>`upi://pay?pa=${db.settings.upi}&pn=${encodeURIComponent(db.settings.company)}&am=${num(due).toFixed(2)}&cu=INR&tn=${encodeURIComponent(no)}`;
-const docOf=id=>byId(db.sales,id)||byId(db.orders,id);
+const docOf=id=>byId(db.sales,id)||byId(db.orders,id)||byId(db.pos,id);
 
 /* ============ WhatsApp bill: text + image ============ */
-function billText(d){const s=db.settings,p=byId(db.parties,d.partyId)||{},isC=d.type==='challan';
+function billText(d){if(d.type==='po')return poText(d);const s=db.settings,p=byId(db.parties,d.partyId)||{},isC=d.type==='challan';
  let t=`*${s.company}*\n${TL[d.type]} ${d.no}\nDate: ${dmy(d.date)}\nTo: ${p.name}\n\n`;
  d.lines.forEach((l,i)=>{const it=byId(db.items,l.itemId)||{};t+=`${i+1}. ${it.name} - ${qf(l.qty)} ${it.unit||''}`+(isC?'':` x ₹${num(l.rate).toFixed(2)} = ${inr(num(l.qty)*num(l.rate))}`)+'\n'});
  if(!isC){const c=calc(d.lines,d.igst);t+=`\nTaxable: ${inr(c.taxable)}\n${d.igst?'IGST: '+inr(c.igst):'CGST: '+inr(c.cgst)+', SGST: '+inr(c.sgst)}\n*Total: ${inr(c.total)}*\n`;
@@ -398,11 +400,11 @@ function waBill(id){const d=docOf(id),p=byId(db.parties,d.partyId)||{};
  showM('Send on WhatsApp - '+esc(d.no),`<div class="fld"><label>WhatsApp number</label><input id="wphone" value="${esc(p.phone)}"></div>${d.type==='invoice'?`<div class="fld"><label>Amount to collect now via QR / message ₹ (blank = full balance)</label><input id="wcol" type="number" value="${d.collect||''}" oninput="setWaCollect('${id}',this.value)"></div>`:''}<pre class="msg" id="wtxt">${esc(billText(d))}</pre>
  <div class="bar"><button class="wa" onclick="waText('${id}')">Send as text</button><button onclick="waImage('${id}')">Send as image</button><button onclick="waPdf('${id}')">Send as PDF</button><button class="sec" onclick="dlImage('${id}')">Download image</button><button class="sec" onclick="dlPdf('${id}')">Download PDF</button><span class="sp"></span><button class="sec" onclick="closeM()">Close</button></div>
  <div class="note">Text: the chat opens with the message ready. Image: the bill image is copied - press Ctrl+V in the chat, then Send. PDF: the file is saved in Documents\\Manokshmi BottleBook Exports and copied - in the chat click the message box, press Ctrl+V, then Enter. (WhatsApp does not allow another program to send files by itself.)</div>`)}
-function waText(id){wa(($('#wphone')||{}).value,billText(docOf(id)))}
+function waText(id){poSent(id);wa(($('#wphone')||{}).value,billText(docOf(id)))}
 const toBlob=c=>new Promise(r=>c.toBlob(r,'image/png'));
 function dlBlob(b,n){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()}
 async function dlImage(id){const d=docOf(id);dlBlob(await toBlob(invoiceCanvas(d)),d.no+'.png');toast('Image downloaded')}
-async function waImage(id){const d=docOf(id),ph=($('#wphone')||{}).value,blob=await toBlob(invoiceCanvas(d)),file=new File([blob],d.no+'.png',{type:'image/png'}),msg=`${db.settings.company} - ${TL[d.type]} ${d.no}`;
+async function waImage(id){poSent(id);const d=docOf(id),ph=($('#wphone')||{}).value,blob=await toBlob(invoiceCanvas(d)),file=new File([blob],d.no+'.png',{type:'image/png'}),msg=`${db.settings.company} - ${TL[d.type]} ${d.no}`;
  if(!window.IS_TAURI&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],text:msg});return}catch(e){if(e.name==='AbortError')return}}
  try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);toast('Bill image copied - paste it in the chat (Ctrl+V)')}catch(e){dlBlob(blob,d.no+'.png');toast('Image saved in Documents\\Manokshmi BottleBook Exports - attach it in WhatsApp',6000)}
  wa(ph,msg)}
@@ -422,7 +424,7 @@ async function billPdfBlob(d){
   str(t+`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xr}\n%%EOF`);
   const out=new Uint8Array(len);let o=0;parts.forEach(p=>{out.set(p,o);o+=p.length});return new Blob([out],{type:'application/pdf'})}
 async function dlPdf(id){const d=docOf(id);dlBlob(await billPdfBlob(d),d.no+'.pdf');toast('PDF downloaded')}
-async function waPdf(id){const d=docOf(id),ph=($('#wphone')||{}).value,blob=await billPdfBlob(d),file=new File([blob],d.no+'.pdf',{type:'application/pdf'}),msg=`${db.settings.company} - ${TL[d.type]} ${d.no}`;
+async function waPdf(id){poSent(id);const d=docOf(id),ph=($('#wphone')||{}).value,blob=await billPdfBlob(d),file=new File([blob],d.no+'.pdf',{type:'application/pdf'}),msg=`${db.settings.company} - ${TL[d.type]} ${d.no}`;
   if(!window.IS_TAURI&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],text:msg});return}catch(e){if(e.name==='AbortError')return}}
   try{const full=await window.bottlebookSaveFile(blob,d.no+'.pdf');let copied=false;try{await window.bottlebookCopyFile(full);copied=true}catch(e){}
     if(copied)toast('PDF copied. In the WhatsApp chat click the message box, press Ctrl+V, then Enter to send.',10000);
@@ -440,8 +442,8 @@ function invoiceCanvas(d,SC){SC=SC||1;
  const clip=(t,w,font)=>{x.font=font;t=String(t);while(x.measureText(t).width>w&&t.length>3)t=t.slice(0,-2);return t};
  x.fillStyle='#16242d';x.fillRect(0,0,W,88);
  T(s.company,30,40,'bold 26px Arial','left','#fff');T((s.address||'').slice(0,95),30,62,'12px Arial','left','#b9c6ce');T([s.gstin?'GSTIN: '+s.gstin:'',s.phone?'Mob: '+s.phone:''].filter(Boolean).join('   '),30,78,'12px Arial','left','#b9c6ce');
- T(({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type],W-30,50,'bold 18px Arial','right','#fff');
- T('BILL TO',30,116,'bold 11px Arial','left','#6b7680');T(p.name||'',30,138,'bold 16px Arial');
+ T(({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',po:'PURCHASE ORDER',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type],W-30,50,'bold 18px Arial','right','#fff');
+ T(d.type==='po'?'SUPPLIER':'BILL TO',30,116,'bold 11px Arial','left','#6b7680');T(p.name||'',30,138,'bold 16px Arial');
  let yy=158;wrapT(x,p.address||'',480,'13px Arial').slice(0,2).forEach(l=>{T(l,30,yy,'13px Arial');yy+=17});
  if(p.gstin){T('GSTIN: '+p.gstin,30,yy,'13px Arial');yy+=17}
  T('No: '+d.no,W-30,138,'bold 14px Arial','right');T('Date: '+dmy(d.date),W-30,158,'13px Arial','right');if(d.vehicle)T('Vehicle: '+d.vehicle,W-30,176,'13px Arial','right');if(d.delivery)T('Delivery: '+dmy(d.delivery),W-30,176,'13px Arial','right');
@@ -459,17 +461,17 @@ function invoiceCanvas(d,SC){SC=SC||1;
   rowsT.forEach(r=>{T(r[0],600,ry,'13px Arial','left','#6b7680');T(num(r[1]).toFixed(2),870,ry,'13px Arial','right');ry+=22});
   x.strokeStyle='#16212a';x.beginPath();x.moveTo(600,ry-10);x.lineTo(870,ry-10);x.stroke();
   T('TOTAL',600,ry+10,'bold 17px Arial');T('₹'+cc.total.toFixed(2),870,ry+10,'bold 17px Arial','right');ry+=34;
-  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='return'?'Refunded':'';
+  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='po'?'Advance paid':d.type==='return'?'Refunded':'';
   if(lab)(d.pays||[]).slice(-4).forEach(x=>{T(lab+' '+dmy(x.date),600,ry,'13px Arial','left','#6b7680');T(num(x.amount).toFixed(2),870,ry,'13px Arial','right');ry+=22})
-  if(d.type==='invoice'||d.type==='order'){T(d.type==='order'?'Balance':'Balance due',600,ry,'bold 14px Arial');T('₹'+due.toFixed(2),870,ry,'bold 14px Arial','right');ry+=22}
+  if(d.type==='invoice'||d.type==='order'||d.type==='po'){T(d.type==='order'||d.type==='po'?'Balance':'Balance due',600,ry,'bold 14px Arial');T('₹'+due.toFixed(2),870,ry,'bold 14px Arial','right');ry+=22}
   T('AMOUNT IN WORDS',30,ly,'bold 11px Arial','left','#6b7680');ly+=20;wrapT(x,'Rupees '+words(cc.total)+' Only',520,'13px Arial').forEach(l=>{T(l,30,ly,'13px Arial');ly+=18});
   {const sc=schedule(d);if(sc){ly+=12;T('PAYMENT SCHEDULE',30,ly,'bold 11px Arial','left','#6b7680');ly+=18;sc.forEach(r=>{T(r.label+' '+r.pct+'%   ₹'+r.amt.toFixed(2),30,ly,'12px Arial');T(r.status==='paid'?'Received':r.status==='part'?'Part received':'Due',330,ly,'bold 12px Arial','left',r.status==='paid'?'#2f7d4f':'#b3392f');ly+=17})}}
   if(showQR){ly+=12;const qa=qrAmt(d),M=qrMatrix(upiLink(qa,d.no)),cell=Math.floor(170/(M.length+6)),sz=cell*(M.length+6);x.fillStyle='#fff';x.fillRect(30,ly,sz,sz);x.strokeStyle='#e3e6e9';x.strokeRect(30,ly,sz,sz);x.fillStyle='#000';M.forEach((r,j)=>r.forEach((v,i)=>{if(v)x.fillRect(30+(i+3)*cell,ly+(j+3)*cell,cell,cell)}));
    T(qa<due-0.5?'Scan to pay now (part payment)':'Scan to pay by UPI',30+sz+16,ly+40,'bold 14px Arial');T('Amount: ₹'+qa.toFixed(2),30+sz+16,ly+62,'13px Arial');if(qa<due-0.5)T('Balance after this: ₹'+(due-qa).toFixed(2),30+sz+16,ly+100,'12px Arial','left','#6b7680');T(s.upi,30+sz+16,ly+82,'12px Arial','left','#6b7680');ly+=sz+10}
-  {const ml=methodLines();if(ml.length){ly+=10;T('PAYMENT METHODS',30,ly,'bold 11px Arial','left','#6b7680');ly+=18;ml.forEach(m=>wrapT(x,m,520,'12px Arial').forEach(w=>{T(w,30,ly,'12px Arial');ly+=16}))}}
+  {const ml=methodLines();if(ml.length&&d.type!=='po'){ly+=10;T('PAYMENT METHODS',30,ly,'bold 11px Arial','left','#6b7680');ly+=18;ml.forEach(m=>wrapT(x,m,520,'12px Arial').forEach(w=>{T(w,30,ly,'12px Arial');ly+=16}))}}
  }
  let ye=Math.max(ly,ry)+20;
- wrapT(x,'Terms: '+(s.terms||''),840,'11px Arial').forEach(l=>{T(l,30,ye,'11px Arial','left','#6b7680');ye+=15});
+ wrapT(x,d.type==='po'?poTermsText(d):'Terms: '+(s.terms||''),840,'11px Arial').forEach(l=>{T(l,30,ye,'11px Arial','left','#6b7680');ye+=15});
  T('For '+s.company,W-30,ye+10,'bold 13px Arial','right');
  if(s.showSeal!=='no'){let rx=W-30;[['sign',58,150],['stamp',62,150]].forEach(a=>{const im=SEAL[a[0]];if(im&&im.complete&&im.naturalWidth){const k=Math.min(a[1]/im.naturalHeight,a[2]/im.naturalWidth),w=im.naturalWidth*k,h=im.naturalHeight*k;x.drawImage(im,rx-w,ye+88-h,w,h);rx-=w+16}})}
  T('Authorised signatory',W-30,ye+106,'12px Arial','right','#6b7680');ye+=130;
@@ -477,13 +479,13 @@ function invoiceCanvas(d,SC){SC=SC||1;
  const f=document.createElement('canvas');f.width=W*SC;f.height=Math.ceil(ye*SC);const fx=f.getContext('2d');fx.fillStyle='#fff';fx.fillRect(0,0,f.width,f.height);fx.drawImage(c,0,0);return f}
 
 /* ============ Navigation ============ */
-const NAV=[['dash','','Dashboard'],['sales','','Sales'],['orders','','Orders & Quotes'],['purch','','Purchase'],['parties','','Parties & Ledger'],['items','','Items & Stock'],['prod','','Production'],['cost','','Costing & Margin'],['exp','','Expenses'],['mach','','Machines & Moulds'],['staff','','Staff & Wages'],['rep','','Reports & Messages'],['log','','Activity Log'],['set','','Settings & Backup']];
+const NAV=[['dash','','Dashboard'],['sales','','Sales'],['orders','','Orders & Quotes'],['purch','','Purchase'],['po','','Purchase Orders'],['parties','','Parties & Ledger'],['items','','Items & Stock'],['prod','','Production'],['cost','','Costing & Margin'],['exp','','Expenses'],['mach','','Machines & Moulds'],['staff','','Staff & Wages'],['rep','','Reports & Messages'],['log','','Activity Log'],['set','','Settings & Backup']];
 function render(){
   migrate();
   const nav=NAV.filter(n=>ROLE==='owner'||STAFFV.includes(n[0]));if(!nav.some(n=>n[0]===S.view))S.view=nav[0][0];
   document.body.classList.toggle('staffmode',ROLE!=='owner');
   $('#side').innerHTML=`<div class="logo"><div><h1>BottleBook</h1><small>Product of Manokshmi Technologies</small></div></div>`+nav.map(n=>`<a class="${S.view===n[0]?'on':''}" onclick="go('${n[0]}')">${n[2]}</a>`).join('')+`<a onclick="dark()">Dark / Light</a><a onclick="lockNow()">Lock${ROLE==='staff'?' (staff)':''}</a><div class="foot">${esc(db.settings.company)}</div>`;
-  const V={dash:vDash,sales:vSales,orders:vOrders,purch:vPurch,parties:vParties,items:vItems,prod:vProd,cost:vCost,exp:vExp,mach:vMach,staff:vStaff,rep:vRep,log:vLog,set:vSet};
+  const V={dash:vDash,sales:vSales,orders:vOrders,purch:vPurch,po:vPO,parties:vParties,items:vItems,prod:vProd,cost:vCost,exp:vExp,mach:vMach,staff:vStaff,rep:vRep,log:vLog,set:vSet};
   $('#main').innerHTML=V[S.view]();
 }
 function go(v){S.view=v;render();window.scrollTo(0,0)}
@@ -514,6 +516,7 @@ function vDash(){
    <div class="card"><div class="l">Month production</div><div class="v">${qf(good)}</div><div class="s">Waste ${good+rej?(rej/(good+rej)*100).toFixed(1):'0.0'}% · ${qf(rej)} rejected</div></div>
    <div class="card"><div class="l">Stock value (default rate)</div><div class="v">${inr(val)}</div></div>
    <div class="card"><div class="l">Open orders</div><div class="v">${db.orders.filter(o=>o.type==='order'&&['Pending','In production','Ready'].includes(o.status)).length}</div></div>
+   <div class="card"><div class="l">Open purchase orders</div><div class="v">${db.pos.filter(poLive).length}</div><div class="s">${inr(db.pos.filter(poLive).reduce((a,d)=>a+poPendVal(d),0))} to receive${db.pos.some(poOverdue)?' · '+db.pos.filter(poOverdue).length+' overdue':''}</div></div>
   </div>
   <div class="grid2"><div class="panel"><h3 style="margin-top:0">Sales vs Purchase (6 months, excl. GST)</h3>${bars(mons.map(k=>MN[+k.slice(5)-1]),[{n:'Sales',c:COL[0],v:sv},{n:'Purchase',c:COL[1],v:pv}])}</div>
   <div class="panel"><h3 style="margin-top:0">Production – last 14 days</h3>${bars(days.map(d=>d.slice(8)),[{n:'Good',c:COL[0],v:gv},{n:'Rejected',c:COL[3],v:rv}],{stack:1})}</div></div>
@@ -558,8 +561,8 @@ function ledger(pid){
 function delPay(id,pid){if(ROLE!=='owner'){toast('Only the owner can delete');return}if(confirm('Delete this entry?')){const x=byId(db.payments,id);trashPut('payments',x,'payment '+inr(x.amount));db.payments=db.payments.filter(x=>x.id!==id);save();ledger(pid)}}
 function delRec(col,id){
   if(ROLE!=='owner'){toast('Only the owner can delete');return}
-  if(col==='parties'&&(db.sales.some(d=>d.partyId===id)||db.purchases.some(d=>d.partyId===id)||db.payments.some(d=>d.partyId===id))){alert('This party has transactions, so it cannot be deleted.');return}
-  if(col==='items'&&(db.sales.concat(db.purchases).some(d=>d.lines.some(l=>l.itemId===id))||db.production.some(p=>p.inItem===id||p.outItem===id))){alert('This item is used in transactions, so it cannot be deleted.');return}
+  if(col==='parties'&&(db.sales.some(d=>d.partyId===id)||db.purchases.some(d=>d.partyId===id)||db.pos.some(d=>d.partyId===id)||db.payments.some(d=>d.partyId===id))){alert('This party has transactions, so it cannot be deleted.');return}
+  if(col==='items'&&(db.sales.concat(db.purchases,db.pos).some(d=>d.lines.some(l=>l.itemId===id))||db.production.some(p=>p.inItem===id||p.outItem===id))){alert('This item is used in transactions, so it cannot be deleted.');return}
   if(confirm('Delete?')){const r=byId(db[col],id);trashPut(col,r,(r.name||r.no||col));logA('Deleted record from '+col);db[col]=db[col].filter(x=>x.id!==id);save();render()}}
 
 /* ============ Items ============ */
@@ -567,10 +570,10 @@ const KINDS=[['raw','Raw material (PET resin / chips)'],['preform','Preform'],['
 function vItems(){
   const rows=db.items.map(i=>{const s=stock(i.id),low=num(i.minStock)>0&&s<=num(i.minStock);
    return [esc(i.name),(KINDS.find(k=>k[0]===i.kind)||[0,''])[1].split(' (')[0],esc(i.hsn),i.gst+'%',inr(i.rate),`<b class="${s<0?'neg':''}">${qf(s)} ${esc(i.unit)}</b> ${low?'<span class="badge low">LOW</span>':''}`,
-   inr(Math.max(0,s)*num(i.rate)),`<button class="sm sec" onclick="itemForm('${i.id}')">Edit</button> <button class="sm red" onclick="delRec('items','${i.id}')">Del</button>`]});
+   poOO(i.id),inr(Math.max(0,s)*num(i.rate)),`<button class="sm sec" onclick="itemForm('${i.id}')">Edit</button> <button class="sm red" onclick="delRec('items','${i.id}')">Del</button>`]});
   return `<h2>Items & Stock</h2><div class="bar"><button onclick="itemForm()">+ Add Item</button><span class="sp"></span>${srchBox()}</div>
   <div class="note" style="margin-bottom:8px">Stock = opening + purchases − sales/challans − production use + production output. Everything updates automatically.</div>
-  ${tbl(['Item','Kind','HSN','GST','Default rate','Stock','Value','Actions'],rows,'Add raw material, preforms, bottles, caps, cartons here')}`;
+  ${tbl(['Item','Kind','HSN','GST','Default rate','Stock','On order','Value','Actions'],rows,'Add raw material, preforms, bottles, caps, cartons here')}`;
 }
 function itemForm(id){const i=id?byId(db.items,id):{};
   openForm(id?'Edit Item':'Add Item',[
@@ -582,9 +585,9 @@ function itemForm(id){const i=id?byId(db.items,id):{};
 
 /* ============ Sales / Purchase documents ============ */
 const TT={sale:'invoice',challan:'challan',purchase:'purchase',order:'order',quote:'quote',return:'return'};
-const TL={invoice:'GST Invoice',challan:'Delivery Challan',purchase:'Purchase',order:'Sale Order',quote:'Quotation',return:'Credit Note'};
+const TL={invoice:'GST Invoice',challan:'Delivery Challan',purchase:'Purchase',po:'Purchase Order',order:'Sale Order',quote:'Quotation',return:'Credit Note'};
 const ST={order:['Pending','In production','Ready','Dispatched','Invoiced','Cancelled'],quote:['Open','Accepted','Rejected','Invoiced']};
-const colOf=t=>t==='purchase'?db.purchases:(t==='order'||t==='quote')?db.orders:db.sales;
+const colOf=t=>t==='po'?db.pos:t==='purchase'?db.purchases:(t==='order'||t==='quote')?db.orders:db.sales;
 function logA(m){db.log.unshift({t:new Date().toISOString(),u:ROLE,m});db.log=db.log.slice(0,500)}
 function vSales(){
   const list=db.sales.filter(d=>S.stype==='all'||d.type===S.stype).slice().sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.no.localeCompare(a.no));
@@ -596,7 +599,7 @@ function vSales(){
 }
 function vPurch(){
   const list=db.purchases.slice().sort((a,b)=>a.date<b.date?1:-1);
-  const rows=list.map(d=>[esc(d.no),dmy(d.date),esc(nm(db.parties,d.partyId)),esc(d.billNo||''),inr(d.total),inr(d.paid),inr(num(d.total)-num(d.paid)),
+  const rows=list.map(d=>[esc(d.no),dmy(d.date),esc(nm(db.parties,d.partyId)),esc(d.billNo||'')+(d.poNo?' <span class="badge">'+esc(d.poNo)+'</span>':''),inr(d.total),inr(d.paid),inr(num(d.total)-num(d.paid)),
    `${num(d.total)-num(d.paid)>0.5?`<button class="sm" onclick="billPay('${d.id}')">Pay</button> `:''}<button class="sm sec" onclick="docForm('purchase','${d.id}')">Edit</button> <button class="sm red" onclick="delDoc('purchases','${d.id}')">Del</button>`]);
   return `<h2>Purchase</h2><div class="bar"><button onclick="docForm('purchase')">+ New Purchase</button><span class="sp"></span>${srchBox()}</div>${tbl(['No','Date','Supplier','Supplier bill','Total','Paid','Due','Actions'],rows,'No purchases yet')}`;
 }
@@ -619,15 +622,16 @@ function docForm(kind,id){
   const t=TT[kind]||kind,ex=id?byId(colOf(t),id):null;
   if(ex&&billLocked(ex)){if(ROLE!=='owner'){toast('This bill is locked (older than '+db.settings.lockDays+' days). Ask the owner.');return}if(!confirm('This bill is older than the lock period. Edit anyway?'))return}
   D=ex?JSON.parse(JSON.stringify(ex)):{id:uid(),type:t,date:today(),partyId:'',vehicle:'',billNo:'',delivery:'',status:t==='quote'?'Open':'Pending',lines:[{itemId:'',qty:'',rate:'',gst:18}],paid:'',pays:[],collect:'',terms:(['invoice','order','quote'].includes(t)?db.settings.defPayTerms||'':''),note:'',_new:true};
+  if(t==='po'&&!ex){D.state='Draft';D.delivery=addDays(today(),7);D.ptext=db.settings.poPay||'';D.dtext='';D.ref=''}
   window._dirty=true;drawDoc();
 }
 function drawDoc(){
-  const t=D.type,isP=t==='purchase',isC=t==='challan',isO=t==='order'||t==='quote';
+  const t=D.type,isP=t==='purchase'||t==='po',isC=t==='challan',isO=t==='order'||t==='quote';
   const parties=db.parties.filter(p=>isP?p.type!=='customer':p.type!=='supplier');
   const title=(D._new?'New ':'Edit ')+TL[t];
-  const third=isP?`<label>Supplier bill no.</label><input value="${esc(D.billNo)}" oninput="D.billNo=this.value">`:isO?`<label>Delivery date</label><input type="date" value="${esc(D.delivery)}" onchange="D.delivery=this.value">`:`<label>Vehicle no.</label><input value="${esc(D.vehicle)}" oninput="D.vehicle=this.value">`;
+  const third=t==='po'?`<label>Expected delivery date</label><input type="date" value="${esc(D.delivery)}" onchange="D.delivery=this.value">`:isP?`<label>Supplier bill no.</label><input value="${esc(D.billNo)}" oninput="D.billNo=this.value">`:isO?`<label>Delivery date</label><input type="date" value="${esc(D.delivery)}" onchange="D.delivery=this.value">`:`<label>Vehicle no.</label><input value="${esc(D.vehicle)}" oninput="D.vehicle=this.value">`;
   const modes=PM();
-  const payBlock=(isC||t==='quote')?'':`<div class="g2"><div><h3 style="margin:0 0 8px">${isP?'Payments made':t==='order'?'Advance / payments received':t==='return'?'Refunds paid':'Payments received (advance / part payments)'}</h3>
+  const payBlock=(isC||t==='quote')?'':`<div class="g2"><div><h3 style="margin:0 0 8px">${t==='po'?'Advance paid to supplier (optional)':isP?'Payments made':t==='order'?'Advance / payments received':t==='return'?'Refunds paid':'Payments received (advance / part payments)'}</h3>
    ${(D.pays||[]).map((x,i)=>`<div style="display:grid;grid-template-columns:125px 100px 105px 1fr 34px;gap:6px;margin-bottom:6px"><input type="date" value="${esc(x.date)}" onchange="D.pays[${i}].date=this.value"><input type="number" step="any" placeholder="Amount" value="${esc(x.amount)}" oninput="D.pays[${i}].amount=this.value;tots()"><select onchange="D.pays[${i}].mode=this.value">${(modes.includes(x.mode)?modes:modes.concat(x.mode)).map(m=>`<option ${m===x.mode?'selected':''}>${esc(m)}</option>`).join('')}</select><input placeholder="Note e.g. 50% advance" value="${esc(x.note)}" oninput="D.pays[${i}].note=this.value"><button class="sm sec" onclick="D.pays.splice(${i},1);drawDoc()">x</button></div>`).join('')}
    <div class="bar"><button class="sec sm" onclick="addPay(0)">+ Add payment</button>${isP?'':(()=>{const sc=schedule({total:calc(D.lines,isIgst(D.partyId)).total,paid:0,terms:D.terms});return (sc?sc.map((r,i)=>`<button class="sec sm" onclick="addStagePay(${i})">+ Received: ${esc(r.label)} ${r.pct}%</button>`).join(''):'')+'<input id="pctIn" type="number" step="any" placeholder="any %" style="width:90px"><button class="sec sm" onclick="addPay(num($(\'#pctIn\').value))">+ Receive this % of bill</button><button class="sec sm" onclick="addPay(100)">+ Balance received</button>'})()}</div>
    ${t==='invoice'?`<div class="fld"><label>Collect via QR now ₹ (blank = next stage of the terms, or full balance)</label><input type="number" step="any" value="${esc(D.collect||'')}" oninput="D.collect=this.value"><div class="bar" style="margin-top:6px"><input id="qrPct" type="number" step="any" placeholder="any %" style="width:90px"><button class="sec sm" onclick="setCollect(num($('#qrPct').value))">QR for this % of bill</button><button class="sec sm" onclick="setCollect(0)">QR for full balance</button></div></div>`:''}
@@ -635,13 +639,14 @@ function drawDoc(){
   const termsBlock=(t==='invoice'||t==='order'||t==='quote')?`<div class="panel" style="margin:10px 0"><div class="g2"><div class="fld" style="margin:0"><label>Payment terms (percentage stages)</label><select onchange="D.terms=this.value;D.termsSet=1;drawDoc()"><option value="">No fixed terms</option>${(db.settings.payTerms||[]).map(x=>`<option value="${x.id}" ${x.id===D.terms?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div><div id="sched"></div></div></div>`:'';
   const plab=isP?'Paid now ₹':t==='order'?'Advance received ₹':t==='return'?'Refund paid now ₹':'Received now ₹';
   const ln=D.lines.map((l,i)=>`<tr><td style="min-width:200px"><select onchange="lineItem(${i},this.value)"><option value="">Select item</option>${db.items.map(it=>`<option value="${it.id}" ${it.id===l.itemId?'selected':''}>${esc(it.name)} (stock ${qf(stock(it.id))})</option>`).join('')}</select></td>
-   <td style="width:90px"><input type="number" step="any" value="${esc(l.qty)}" oninput="D.lines[${i}].qty=this.value;tots()"></td>
+   <td style="width:120px"><input type="number" step="any" value="${esc(l.qty)}" oninput="D.lines[${i}].qty=this.value;tots()"></td>
    ${isC?'':`<td style="width:100px"><input type="number" step="any" value="${esc(l.rate)}" oninput="D.lines[${i}].rate=this.value;tots()"></td><td style="width:70px"><input type="number" step="any" value="${esc(l.gst)}" oninput="D.lines[${i}].gst=this.value;tots()"></td>`}
    <td class="r" id="la${i}"></td><td><button class="sm sec" onclick="D.lines.splice(${i},1);if(!D.lines.length)D.lines.push({itemId:'',qty:'',rate:'',gst:18});drawDoc()">x</button></td></tr>`).join('');
   showM(title,`<div class="g3">
    <div class="fld"><label>${isP?'Supplier':'Customer'} *</label><select onchange="pickParty(this.value)"><option value="">Select</option>${parties.map(p=>`<option value="${p.id}" ${p.id===D.partyId?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
    <div class="fld"><label>Date</label><input type="date" value="${D.date}" onchange="D.date=this.value"></div>
    <div class="fld">${third}</div></div>
+   ${t==='po'?poFields():poPurchaseBox()}
    <div class="tw"><table><thead><tr><th>Item</th><th>Qty</th>${isC?'':'<th>Rate ₹</th><th>GST %</th>'}<th class="r">${isC?'':'Amount'}</th><th></th></tr></thead><tbody>${ln}</tbody></table></div>
    <div class="bar" style="margin-top:8px"><button class="sec" onclick="D.lines.push({itemId:'',qty:'',rate:'',gst:18});drawDoc()">+ Add line</button></div>
    ${termsBlock}${payBlock}
@@ -649,24 +654,26 @@ function drawDoc(){
    <div class="bar"><span class="sp"></span><button class="sec" onclick="window._dirty=false;closeM()">Cancel</button><button onclick="saveDoc()">Save</button></div>`,true);
   tots();
 }
-function lineItem(i,id){const it=byId(db.items,id);D.lines[i].itemId=id;if(it){D.lines[i].rate=it.rate||'';D.lines[i].gst=it.gst}drawDoc()}
+function lineItem(i,id){const it=byId(db.items,id);D.lines[i].itemId=id;if(it){D.lines[i].rate=(D.type==='po'&&lastRate(id,D.partyId))||it.rate||'';D.lines[i].gst=it.gst}drawDoc()}
 const t0=D=>D.type==='quote'?0:(D.pays||[]).reduce((a,x)=>a+num(x.amount),0);
 function tots(){
   if(!D)return;D.lines.forEach((l,i)=>{const e=$('#la'+i);if(e)e.textContent=D.type==='challan'?'':inr(num(l.qty)*num(l.rate))});
   const e=$('#dt');if(!e)return;const ig=isIgst(D.partyId),c=calc(D.lines,ig);{const sm=(D.pays||[]).reduce((a,x)=>a+num(x.amount),0),sc=$('#sched');if(sc)sc.innerHTML=schedHtml({total:c.total,paid:t0(D),terms:D.terms})}
   e.innerHTML=`Taxable: ${inr(c.taxable)}<br>${ig?'IGST: '+inr(c.igst):'CGST: '+inr(c.cgst)+' &nbsp; SGST: '+inr(c.sgst)}<br>Round off: ${inr(c.round)}<br><b>Total: ${inr(c.total)}</b>${D.type==='quote'?'':'<br>Paid so far: '+inr((D.pays||[]).reduce((a,x)=>a+num(x.amount),0))+'<br><b>Balance due: '+inr(c.total-(D.pays||[]).reduce((a,x)=>a+num(x.amount),0))+'</b>'}`;
 }
-const CNT={invoice:['sale','invPrefix'],challan:['ch','chPrefix'],purchase:['pur','purPrefix'],order:['ord','ordPrefix'],quote:['quo','quoPrefix'],return:['cn','cnPrefix']};
+const CNT={invoice:['sale','invPrefix'],challan:['ch','chPrefix'],purchase:['pur','purPrefix'],po:['po','poPrefix'],order:['ord','ordPrefix'],quote:['quo','quoPrefix'],return:['cn','cnPrefix']};
 function saveDoc(){
   if(!D.partyId){alert('Select a party');return}
   D.lines=D.lines.filter(l=>l.itemId&&num(l.qty)>0);if(!D.lines.length){alert('Add at least one item with quantity');drawDoc();return}
   const t=D.type,col=colOf(t),old=D._new?null:byId(col,D.id);
-  D.pays=(t==='quote'||t==='challan')?[]:(D.pays||[]).filter(x=>num(x.amount)>0).map(x=>({id:x.id||uid(),date:x.date||D.date,amount:num(x.amount),mode:x.mode||'Cash',note:x.note||''}));
+  D.pays=(t==='quote'||t==='challan')?[]:(D.pays||[]).filter(x=>num(x.amount)>0).map(x=>Object.assign({id:x.id||uid(),date:x.date||D.date,amount:num(x.amount),mode:x.mode||'Cash',note:x.note||''},x.fromPo?{fromPo:x.fromPo,srcPay:x.srcPay}:{}));
+  if(t==='purchase'&&D.poId)poTrimAdv(D);
   const psum=D.pays.reduce((a,x)=>a+x.amount,0);D.collect=num(D.collect);
   if(t!=='challan'){const ig=isIgst(D.partyId),c=calc(D.lines,ig);Object.assign(D,{taxable:c.taxable,gst:c.gst,igst:ig,round:c.round,total:c.total,paid:psum});if(t!=='quote'&&psum>c.total+0.5&&!confirm('Payments ('+inr(psum)+') are more than the bill total ('+inr(c.total)+'). Save anyway?'))return}else{D.total=0;D.paid=0}
   if(t==='invoice'||t==='challan'){const short=[];D.lines.forEach(l=>{const back=old?old.lines.filter(x=>x.itemId===l.itemId).reduce((a,x)=>a+num(x.qty),0):0,av=stock(l.itemId)+back,need=D.lines.filter(x=>x.itemId===l.itemId).reduce((a,x)=>a+num(x.qty),0),n=nm(db.items,l.itemId);if(need>av+1e-9&&!short.some(z=>z.startsWith(n+' (')))short.push(n+' (available '+qf(av)+')')});
     if(short.length&&!confirm('Stock is not enough for: '+short.join(', ')+'. Save anyway?'))return}
   if(t==='invoice'){const p=byId(db.parties,D.partyId),lim=num(p.credit);if(lim>0){const nb=bal(D.partyId)-(old?num(old.total)-num(old.paid):0)+(D.total-D.paid);if(nb>lim&&!confirm('Credit limit '+inr(lim)+' exceeded. New balance would be '+inr(nb)+'. Save anyway?'))return}}
+  if(!poSaveCheck(D))return;
   const fo=D.fromOrder;delete D.fromOrder;
   if(D._new){const ck=CNT[t];db.counters[ck[0]]=num(db.counters[ck[0]])+1;D.no=db.settings[ck[1]]+String(db.counters[ck[0]]).padStart(4,'0');delete D._new;col.push(D)}
   else{const ix=col.findIndex(x=>x.id===D.id);col[ix]=D}
@@ -679,33 +686,33 @@ function printDocA4(id){
   const d=docOf(id),p=byId(db.parties,d.partyId),s=db.settings,isC=d.type==='challan',ig=d.igst;
   const rows=d.lines.map((l,i)=>{const it=byId(db.items,l.itemId)||{};return `<tr><td>${i+1}</td><td>${esc(it.name)}</td><td>${esc(it.hsn)}</td><td class="tr">${qf(l.qty)} ${esc(it.unit)}</td>${isC?'':`<td class="tr">${num(l.rate).toFixed(2)}</td><td class="tr">${num(l.gst)}%</td><td class="tr">${(num(l.qty)*num(l.rate)).toFixed(2)}</td>`}</tr>`}).join('');
   const c=isC?null:calc(d.lines,ig),due=isC?0:num(d.total)-num(d.paid),showQR=d.type==='invoice'&&upiOn()&&due>0.5;
-  const title=({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type];
-  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='return'?'Refunded':'';
+  const title=({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',po:'PURCHASE ORDER',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type];
+  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='po'?'Advance paid':d.type==='return'?'Refunded':'';
   $('#pa').innerHTML=`<div class="inv"><div class="hd"><h1>${esc(s.company)}</h1>${esc(s.address)}<br>${s.gstin?'GSTIN: '+esc(s.gstin)+' | ':''}${s.phone?'Mob: '+esc(s.phone):''}<br><b>${title}</b></div>
-  <table><tr><td><b>No:</b> ${esc(d.no)}<br><b>Date:</b> ${dmy(d.date)}<br>${d.vehicle?'<b>Vehicle:</b> '+esc(d.vehicle):''}${d.delivery?'<b>Delivery by:</b> '+dmy(d.delivery):''}</td><td><b>Party:</b> ${esc(p.name)}<br>${esc(p.address)}<br>${p.gstin?'GSTIN: '+esc(p.gstin)+'<br>':''}State: ${esc(p.state)}</td></tr></table><br>
+  <table><tr><td><b>No:</b> ${esc(d.no)}<br><b>Date:</b> ${dmy(d.date)}<br>${d.vehicle?'<b>Vehicle:</b> '+esc(d.vehicle):''}${d.delivery?'<b>Delivery by:</b> '+dmy(d.delivery):''}</td><td><b>${d.type==='po'?'Supplier':'Party'}:</b> ${esc(p.name)}<br>${esc(p.address)}<br>${p.gstin?'GSTIN: '+esc(p.gstin)+'<br>':''}State: ${esc(p.state)}</td></tr></table><br>
   <table><thead><tr><th>#</th><th>Description</th><th>HSN</th><th>Qty</th>${isC?'':'<th>Rate</th><th>GST</th><th>Amount</th>'}</tr></thead><tbody>${rows}</tbody></table>
-  ${isC?'<br><br><br><div>Receiver\'s signature: ____________________ &nbsp;&nbsp;&nbsp; Authorised signatory: ____________________</div>'+sealHtml().replace('margin-top:6px','margin-top:6px;text-align:right'):`<table style="margin-top:6px"><tr><td style="width:55%"><b>Amount in words:</b><br>Rupees ${words(c.total)} Only${methodLines().length?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}${showQR?'<br><br>'+qrSvg(upiLink(qrAmt(d),d.no),120)+'<br>Scan to pay '+inr(qrAmt(d))+(qrAmt(d)<due-0.5?' now (part payment)':' by UPI')+'<br>'+esc(s.upi):''}</td><td class="tr">Taxable value: ${c.taxable.toFixed(2)}<br>${ig?'IGST: '+c.igst.toFixed(2):'CGST: '+c.cgst.toFixed(2)+'<br>SGST: '+c.sgst.toFixed(2)}<br>Round off: ${c.round.toFixed(2)}<br><b style="font-size:15px">TOTAL: ₹${c.total.toFixed(2)}</b>${lab?(d.pays||[]).map(x=>'<br>'+lab+' '+dmy(x.date)+': '+num(x.amount).toFixed(2)).join(''):''}${d.type==='invoice'||d.type==='order'?'<br>Balance: '+due.toFixed(2):''}</td></tr></table>
-  ${(()=>{const sc=schedule(d);return sc?'<p style="font-size:12px"><b>Payment terms:</b> '+sc.map(r=>esc(r.label)+' '+r.pct+'% (Rs. '+r.amt.toFixed(2)+') - '+(r.status==='paid'?'received':r.status==='part'?'part received':'due')).join('; ')+'</p>':''})()}<p style="font-size:11px"><b>Terms:</b> ${esc(s.terms)}</p><br><div class="tr">For ${esc(s.company)}${sealHtml()||'<br><br><br>'}Authorised signatory</div>`}</div>`;
+  ${isC?'<br><br><br><div>Receiver\'s signature: ____________________ &nbsp;&nbsp;&nbsp; Authorised signatory: ____________________</div>'+sealHtml().replace('margin-top:6px','margin-top:6px;text-align:right'):`<table style="margin-top:6px"><tr><td style="width:55%"><b>Amount in words:</b><br>Rupees ${words(c.total)} Only${methodLines().length&&d.type!=='po'?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}${showQR?'<br><br>'+qrSvg(upiLink(qrAmt(d),d.no),120)+'<br>Scan to pay '+inr(qrAmt(d))+(qrAmt(d)<due-0.5?' now (part payment)':' by UPI')+'<br>'+esc(s.upi):''}</td><td class="tr">Taxable value: ${c.taxable.toFixed(2)}<br>${ig?'IGST: '+c.igst.toFixed(2):'CGST: '+c.cgst.toFixed(2)+'<br>SGST: '+c.sgst.toFixed(2)}<br>Round off: ${c.round.toFixed(2)}<br><b style="font-size:15px">TOTAL: ₹${c.total.toFixed(2)}</b>${lab?(d.pays||[]).map(x=>'<br>'+lab+' '+dmy(x.date)+': '+num(x.amount).toFixed(2)).join(''):''}${d.type==='invoice'||d.type==='order'||d.type==='po'?'<br>Balance: '+due.toFixed(2):''}</td></tr></table>
+  ${(()=>{const sc=schedule(d);return sc?'<p style="font-size:12px"><b>Payment terms:</b> '+sc.map(r=>esc(r.label)+' '+r.pct+'% (Rs. '+r.amt.toFixed(2)+') - '+(r.status==='paid'?'received':r.status==='part'?'part received':'due')).join('; ')+'</p>':''})()}${d.type==='po'?poTermsHtml(d):`<p style="font-size:11px"><b>Terms:</b> ${esc(s.terms)}</p>`}<br><div class="tr">For ${esc(s.company)}${sealHtml()||'<br><br><br>'}Authorised signatory</div>`}</div>`;
   printNow('a4');
 }
 
 function thermalHtml(d){
   const p=byId(db.parties,d.partyId)||{},s=db.settings,isC=d.type==='challan',ig=d.igst;
   const c=isC?null:calc(d.lines,ig),due=isC?0:num(d.total)-num(d.paid),showQR=d.type==='invoice'&&upiOn()&&due>0.5;
-  const title=({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type];
-  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='return'?'Refunded':'';
+  const title=({invoice:'TAX INVOICE',challan:'DELIVERY CHALLAN',po:'PURCHASE ORDER',order:'SALE ORDER',quote:'QUOTATION',return:'CREDIT NOTE'})[d.type];
+  const lab=d.type==='invoice'?'Received':d.type==='order'?'Advance':d.type==='po'?'Advance paid':d.type==='return'?'Refunded':'';
   const L=(a,b,cls)=>`<div class="tl ${cls||''}"><span>${a}</span><span>${b}</span></div>`;
   const rows=d.lines.map(l=>{const it=byId(db.items,l.itemId)||{};return `<div class="tn">${esc(it.name)}${it.hsn&&!isC?' ('+esc(it.hsn)+')':''}</div>`+L(qf(l.qty)+' '+esc(it.unit)+(isC?'':' x '+num(l.rate).toFixed(2)),isC?'':(num(l.qty)*num(l.rate)).toFixed(2))}).join('');
   return `<div class="th"><div class="tc"><b class="tbig">${esc(s.company)}</b><br>${esc(s.address)}<br>${s.gstin?'GSTIN: '+esc(s.gstin)+'<br>':''}${s.phone?'Mob: '+esc(s.phone):''}</div><div class="tc tb" style="margin-top:3px">${title}</div><hr>
-  ${L('No: '+esc(d.no),dmy(d.date))}<div>Party: ${esc(p.name||'')}</div>${p.gstin?'<div>GSTIN: '+esc(p.gstin)+'</div>':''}${d.vehicle?'<div>Vehicle: '+esc(d.vehicle)+'</div>':''}<hr>
+  ${L('No: '+esc(d.no),dmy(d.date))}<div>${d.type==='po'?'Supplier':'Party'}: ${esc(p.name||'')}</div>${p.gstin?'<div>GSTIN: '+esc(p.gstin)+'</div>':''}${d.vehicle?'<div>Vehicle: '+esc(d.vehicle)+'</div>':''}<hr>
   ${rows}<hr>
-  ${isC?'<div class="tc">Receiver sign: ____________</div>':L('Taxable',c.taxable.toFixed(2))+(ig?L('IGST',c.igst.toFixed(2)):L('CGST',c.cgst.toFixed(2))+L('SGST',c.sgst.toFixed(2)))+L('Round off',c.round.toFixed(2))+L('TOTAL','Rs '+c.total.toFixed(2),'tb tbig')+(lab?(d.pays||[]).map(x=>L(lab+' '+dmy(x.date),num(x.amount).toFixed(2))).join(''):'')+((d.type==='invoice'||d.type==='order')?L('Balance due',due.toFixed(2),'tb'):'')}
+  ${isC?'<div class="tc">Receiver sign: ____________</div>':L('Taxable',c.taxable.toFixed(2))+(ig?L('IGST',c.igst.toFixed(2)):L('CGST',c.cgst.toFixed(2))+L('SGST',c.sgst.toFixed(2)))+L('Round off',c.round.toFixed(2))+L('TOTAL','Rs '+c.total.toFixed(2),'tb tbig')+(lab?(d.pays||[]).map(x=>L(lab+' '+dmy(x.date),num(x.amount).toFixed(2))).join(''):'')+((d.type==='invoice'||d.type==='order'||d.type==='po')?L('Balance due',due.toFixed(2),'tb'):'')}
   ${showQR?`<hr><div class="tc">${qrSvg(upiLink(qrAmt(d),d.no),150)}<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:''}
   <hr><div class="tc">Thank you!<br><small>Product of Manokshmi Technologies</small></div></div>`}
 function printNow(mode){const st=document.getElementById('pgs')||document.head.appendChild(Object.assign(document.createElement('style'),{id:'pgs'}));
   st.textContent=mode==='thermal'?'@page{size:80mm auto;margin:2mm}':'';document.body.classList.toggle('pth',mode==='thermal');window.print()}
 window.addEventListener('afterprint',()=>{const st=document.getElementById('pgs');if(st)st.textContent='';document.body.classList.remove('pth')});
-function printDoc(id,mode){mode=mode||db.settings.paper||'a4';if(mode==='thermal'){const d=docOf(id);if(!d)return;$('#pa').innerHTML=thermalHtml(d);printNow('thermal')}else printDocA4(id)}
+function printDoc(id,mode){poSent(id);mode=mode||db.settings.paper||'a4';if(mode==='thermal'){const d=docOf(id);if(!d)return;$('#pa').innerHTML=thermalHtml(d);printNow('thermal')}else printDocA4(id)}
 
 /* ============ Expenses & Log ============ */
 const EXC=['Electricity','Rent','Diesel / Fuel','Repairs & spares','Transport','Packing material','Labour (contract)','Office / Misc','Other'];
@@ -718,6 +725,144 @@ function expForm(){openForm('Add Expense',[{k:'date',l:'Date',t:'date',d:today()
 function vLog(){return `<h2>Activity Log</h2><div class="bar">${srchBox()}</div><div class="note" style="margin-bottom:8px">Last 500 actions: who created, edited or deleted what.</div>${tbl(['Time','User','Action'],db.log.map(l=>[new Date(l.t).toLocaleString('en-IN'),esc(l.u),esc(l.m)]),'Nothing logged yet')}<h3>Recycle Bin</h3><div class="bar">${srchBox()}</div><div class="note" style="margin-bottom:8px">Deleted bills, payments and records can be restored from here.</div>${tbl(['Deleted on','What','' ],db.trash.map(x=>[new Date(x.t).toLocaleString('en-IN'),esc(x.label),`<button class="sm" onclick="restoreTrash('${x.id}')">Restore</button>`]),'Recycle bin is empty')}${db.trash.length?'<br><button class="sec" onclick="emptyTrash()">Empty recycle bin</button>':''}`}
 function wageOf(s,m){const dim=new Date(+m.slice(0,4),+m.slice(5),0).getDate();let P=0,A=0,H=0,ot=0;Object.keys(db.attendance).filter(d=>mon(d)===m).forEach(d=>{const r=db.attendance[d][s.id];if(!r)return;if(r.s==='P')P++;if(r.s==='A')A++;if(r.s==='H')H++;ot+=num(r.ot)});
   return{P,A,H,ot,gross:s.wtype==='daily'?num(s.rate)*(P+0.5*H):num(s.rate)-num(s.rate)/dim*(A+0.5*H),otp:ot*num(s.ot)}}
+
+/* ============ Purchase Orders ============
+   A purchase order (PO) is a request to a supplier. It does NOT change stock or the ledger by itself.
+   Stock and the ledger change only when goods arrive and a Purchase bill is saved against the PO.
+   Received quantity, pending quantity and status are always worked out from the linked purchase bills,
+   so editing or deleting a bill can never leave the PO out of step.
+   An advance paid on the PO is shown in the supplier ledger; when a bill is saved against the PO the advance
+   is adjusted into that bill (the pay row carries fromPo/srcPay, so it is never counted twice). */
+const addDays=(d,n)=>{const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+const poBought=(po,itemId,except)=>{let s=0;db.purchases.forEach(p=>{if(p.poId===po.id&&p.id!==except)p.lines.forEach(l=>{if(l.itemId===itemId)s+=num(l.qty)})});return s};
+function poLines(po,except){const m={},o=[];(po.lines||[]).forEach(l=>{let x=m[l.itemId];if(!x){x=m[l.itemId]={itemId:l.itemId,qty:0,rate:num(l.rate),gst:l.gst};o.push(x)}x.qty+=num(l.qty)});
+  o.forEach(x=>{x.recv=poBought(po,x.itemId,except);x.pend=Math.max(0,x.qty-x.recv)});return o}
+function poStatus(po){if(po.state==='Cancelled')return 'Cancelled';const L=poLines(po),r=L.reduce((a,x)=>a+x.recv,0);
+  if(r>0&&L.every(x=>x.recv>=x.qty-1e-9))return 'Received';if(po.state==='Closed')return 'Closed';if(r>0)return 'Part received';return po.state==='Sent'?'Sent':'Draft'}
+const poOpen=po=>['Draft','Sent','Part received'].includes(poStatus(po));
+const poLive=po=>['Sent','Part received'].includes(poStatus(po));
+const poOverdue=po=>!!(poLive(po)&&po.delivery&&po.delivery<today());
+const poPendVal=po=>poLines(po).reduce((a,x)=>a+x.pend*x.rate*(1+num(x.gst)/100),0);
+const poPendQty=po=>poLines(po).reduce((a,x)=>a+x.pend,0);
+const poOnOrder=id=>db.pos.reduce((a,po)=>poLive(po)?a+poLines(po).filter(x=>x.itemId===id).reduce((b,x)=>b+x.pend,0):a,0);
+const poOO=id=>{const q=poOnOrder(id);return q>0?qf(q):'-'};
+function poPct(po){const L=poLines(po);let t=0,r=0,tq=0,rq=0;L.forEach(x=>{t+=x.qty*x.rate;r+=Math.min(x.recv,x.qty)*x.rate;tq+=x.qty;rq+=Math.min(x.recv,x.qty)});return t>0?Math.round(r/t*100):tq>0?Math.round(rq/tq*100):0}
+/* advance paid on the PO */
+const poPaid=po=>(po.pays||[]).reduce((a,x)=>a+num(x.amount),0);
+const poAdvIn=d=>(d.pays||[]).reduce((a,x)=>a+(x.fromPo?num(x.amount):0),0);
+const poUsedOf=(po,srcId,except)=>{let s=0;db.purchases.forEach(p=>{if(p.poId===po.id&&p.id!==except)(p.pays||[]).forEach(x=>{if(x.fromPo&&(!srcId||x.srcPay===srcId))s+=num(x.amount)})});return s};
+function poAllocate(po,total,except){let need=total;const out=[];
+  (po.pays||[]).slice().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0).forEach(x=>{if(need<=0.005)return;const rem=num(x.amount)-poUsedOf(po,x.id,except),take=Math.min(rem,need);
+    if(take>0.005){out.push({id:uid(),date:x.date,amount:Math.round(take*100)/100,mode:x.mode,note:'Advance paid against '+po.no,fromPo:po.id,srcPay:x.id});need-=take}});return out}
+function poTrimAdv(d){const po=byId(db.pos,d.poId);if(!po){d.pays=d.pays.filter(x=>!x.fromPo);return}
+  const tot=calc(d.lines,isIgst(d.partyId)).total,u2={};let used=0;
+  d.pays=d.pays.map(x=>{if(!x.fromPo)return x;const src=(po.pays||[]).find(z=>z.id===x.srcPay);if(!src)return null;
+    const room=Math.max(0,num(src.amount)-poUsedOf(po,src.id,d.id)-(u2[src.id]||0)),a=Math.min(num(x.amount),room,Math.max(0,tot-used));
+    u2[src.id]=(u2[src.id]||0)+a;used+=a;return a>0.005?Object.assign({},x,{amount:Math.round(a*100)/100}):null}).filter(Boolean)}
+const lastRate=(itemId,partyId)=>{let best=null;db.purchases.concat(db.pos).forEach(d=>{if(d.partyId!==partyId||d.type==='po'&&d.state==='Cancelled')return;d.lines.forEach(l=>{if(l.itemId===itemId&&num(l.rate)>0&&(!best||d.date>=best.d))best={d:d.date,r:num(l.rate)}})});return best?best.r:0};
+/* checks before a PO or a bill against a PO is saved. Returns false to stop saving. */
+function poSaveCheck(d){
+  if(d.type==='po'){
+    const old=byId(db.pos,d.id),rec=db.purchases.some(p=>p.poId===d.id);
+    if(old&&rec){
+      if(old.partyId!==d.partyId){alert('Goods are already received against this PO, so the supplier cannot be changed.');return false}
+      const want={};d.lines.forEach(l=>{want[l.itemId]=(want[l.itemId]||0)+num(l.qty)});
+      for(const x of poLines(old)){if((want[x.itemId]||0)<x.recv-1e-9){alert(nm(db.items,x.itemId)+': '+qf(x.recv)+' is already received, so the ordered quantity cannot be less than that.');return false}}
+      const ids={};db.purchases.forEach(p=>{if(p.poId===d.id)(p.pays||[]).forEach(x=>{if(x.fromPo&&x.srcPay)ids[x.srcPay]=1})});
+      for(const sid of Object.keys(ids)){const s=(d.pays||[]).find(z=>z.id===sid);if(!s||num(s.amount)<poUsedOf(d,sid)-0.005){alert('An advance payment on this PO has already been adjusted in a purchase bill, so it cannot be removed or reduced. Change that bill first.');return false}}
+    }
+    return true}
+  if(d.type==='purchase'&&d.poId){
+    const po=byId(db.pos,d.poId);if(!po)return true;const W=[];
+    if(poStatus(po)==='Cancelled'){alert(po.no+' is cancelled. Reopen it first, or choose "Direct purchase".');return false}
+    if(po.partyId!==d.partyId){alert('This bill is for a different supplier than '+po.no+'.');return false}
+    if(poStatus(po)==='Closed')W.push(po.no+' is closed');
+    const L=poLines(po,d.id),got={};d.lines.forEach(l=>{got[l.itemId]=(got[l.itemId]||0)+num(l.qty)});
+    Object.keys(got).forEach(id=>{const x=L.find(z=>z.itemId===id),n=nm(db.items,id);if(!x)W.push(n+' is not on '+po.no);else if(got[id]>x.pend+1e-9)W.push(n+': pending on PO '+qf(x.pend)+', this bill '+qf(got[id]))});
+    const seen={};d.lines.forEach(l=>{const x=L.find(z=>z.itemId===l.itemId);if(x&&!seen[l.itemId]&&Math.abs(num(l.rate)-x.rate)>0.004){seen[l.itemId]=1;W.push(nm(db.items,l.itemId)+': rate '+inr(l.rate)+' differs from PO rate '+inr(x.rate))}});
+    return !W.length||confirm('Check against '+po.no+':\n- '+W.join('\n- ')+'\n\nSave anyway?')}
+  return true}
+/* ---- PO form extras ---- */
+function poFields(){return `<div class="g3"><div class="fld"><label>Payment terms (printed on the PO)</label><input value="${esc(D.ptext||'')}" oninput="D.ptext=this.value" placeholder="e.g. 30% advance, balance within 15 days"></div>
+  <div class="fld"><label>Delivery terms</label><input value="${esc(D.dtext||'')}" oninput="D.dtext=this.value" placeholder="e.g. Freight paid, deliver at factory gate"></div>
+  <div class="fld"><label>Supplier quotation / reference</label><input value="${esc(D.ref||'')}" oninput="D.ref=this.value"></div></div>`}
+function poPurchaseBox(){
+  if(D.type!=='purchase')return '';
+  const cur=D.poId,opts=db.pos.filter(p=>(poOpen(p)||p.id===cur)&&(!D.partyId||p.partyId===D.partyId));
+  if(!opts.length&&!cur)return '';
+  let h=`<div class="fld"><label>Against purchase order (optional)</label><select onchange="poLink(this.value)"><option value="">Direct purchase - no PO</option>${opts.map(p=>`<option value="${p.id}" ${p.id===cur?'selected':''}>${esc(p.no)} - ${esc(nm(db.parties,p.partyId))} - pending ${qf(poPendQty(p))}</option>`).join('')}</select></div>`;
+  const po=cur&&byId(db.pos,cur);
+  if(po)h+=`<div class="note" style="margin-bottom:8px">Receiving against <b>${esc(po.no)}</b>. `+poLines(po,D.id).map(x=>esc(nm(db.items,x.itemId))+': ordered '+qf(x.qty)+', received before '+qf(x.recv)+', pending '+qf(x.pend)+' at '+inr(x.rate)).join(' &nbsp;|&nbsp; ')+'</div>';
+  return h}
+function poLink(id){
+  if(!id){D.poId='';D.poNo='';D.pays=(D.pays||[]).filter(x=>!x.fromPo);drawDoc();return}
+  const po=byId(db.pos,id);if(!po)return;
+  if(D.lines.some(l=>l.itemId)&&!D.poId&&!confirm('Replace the items on this bill with the pending items of '+po.no+'?')){drawDoc();return}
+  D.partyId=po.partyId;D.poId=po.id;D.poNo=po.no;
+  D.lines=poLines(po,D.id).filter(x=>x.pend>0).map(x=>({itemId:x.itemId,qty:x.pend,rate:x.rate,gst:x.gst}));if(!D.lines.length)D.lines=[{itemId:'',qty:'',rate:'',gst:18}];
+  D.pays=(D.pays||[]).filter(x=>!x.fromPo).concat(poAllocate(po,calc(D.lines.filter(l=>l.itemId),isIgst(D.partyId)).total,D.id));
+  if(!D.note)D.note='Against '+po.no;drawDoc()}
+function poReceive(id){const po=byId(db.pos,id);if(!po)return;
+  if(!poOpen(po)||poPendQty(po)<=0){alert('Nothing is pending on '+po.no+'.');return}
+  D={id:uid(),type:'purchase',date:today(),partyId:'',vehicle:'',billNo:'',delivery:'',status:'Pending',lines:[{itemId:'',qty:'',rate:'',gst:18}],paid:'',pays:[],collect:'',terms:'',note:'',_new:true};
+  window._dirty=true;poLink(po.id)}
+/* ---- print / WhatsApp text ---- */
+function poTermsList(d){const s=db.settings,a=[];if(d.ptext)a.push(['Payment terms',d.ptext]);if(d.dtext)a.push(['Delivery terms',d.dtext]);if(d.ref)a.push(['Your quotation / ref',d.ref]);if(d.note)a.push(['Note',d.note]);a.push(['Deliver to',(s.company||'')+(s.address?', '+s.address:'')]);return a}
+function poTermsHtml(d){const s=db.settings;return '<table style="margin-top:6px"><tbody>'+poTermsList(d).map(r=>`<tr><td style="width:26%"><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td></tr>`).join('')+'</tbody></table><p style="font-size:11px"><b>Terms:</b> '+esc(s.poTerms||'')+'</p><p style="font-size:11px">Please confirm this order and the delivery date. Quote the PO number on your challan and bill.</p>'}
+function poTermsText(d){const s=db.settings;return poTermsList(d).map(r=>r[0]+': '+r[1]).join('.  ')+'.  '+(s.poTerms||'')}
+function poText(d){const s=db.settings,p=byId(db.parties,d.partyId)||{},c=calc(d.lines,d.igst);
+  let t=`*${s.company}*\n*PURCHASE ORDER ${d.no}*\nDate: ${dmy(d.date)}\nTo: ${p.name||''}\n`;if(d.delivery)t+=`Required by: ${dmy(d.delivery)}\n`;t+='\n';
+  d.lines.forEach((l,i)=>{const it=byId(db.items,l.itemId)||{};t+=`${i+1}. ${it.name} - ${qf(l.qty)} ${it.unit||''} x ₹${num(l.rate).toFixed(2)} = ${inr(num(l.qty)*num(l.rate))}\n`});
+  t+=`\nTaxable: ${inr(c.taxable)}\n${d.igst?'IGST: '+inr(c.igst):'CGST: '+inr(c.cgst)+', SGST: '+inr(c.sgst)}\n*Total: ${inr(c.total)}*\n`;
+  (d.pays||[]).forEach(x=>{t+=`Advance paid ${dmy(x.date)} (${x.mode}): ${inr(x.amount)}\n`});
+  poTermsList(d).forEach(r=>{t+=`${r[0]}: ${r[1]}\n`});
+  return t+`\nPlease confirm this order and the delivery date. Quote ${d.no} on your challan and bill.\n${s.company}${s.phone?' | '+s.phone:''}`}
+/* ---- marking as sent ---- */
+function poSent(id){const po=byId(db.pos,id);if(po&&po.state==='Draft'&&poStatus(po)==='Draft'){po.state='Sent';logA(po.no+' marked Sent');save();toast(po.no+' marked as Sent',3500);if(S.view==='po')render()}}
+function poSet(id,st){const po=byId(db.pos,id);if(!po)return;const has=db.purchases.some(x=>x.poId===id);
+  if(st==='Cancelled'){if(has){alert('Goods are already received against this PO. Use Close instead.');return}if(!confirm('Cancel '+po.no+'? Nothing is deleted and you can reopen it later.'))return}
+  if(st==='Closed'&&!confirm('Close '+po.no+'? The pending quantity ('+qf(poPendQty(po))+') will no longer be expected. Received goods and bills stay as they are.'))return;
+  po.state=st;logA(po.no+' marked '+st);save();render();poView(id)}
+function poDel(id){const po=byId(db.pos,id);if(!po)return;
+  if(db.purchases.some(x=>x.poId===id)){alert('Bills are already entered against this PO. Delete or unlink those purchase entries first, or use Close.');return}
+  if(poPaid(po)>0&&!confirm('An advance of '+inr(poPaid(po))+' is recorded on this PO. Deleting the PO removes it from the supplier ledger too. Continue?'))return;
+  delDoc('pos',id)}
+/* ---- screens ---- */
+function poBadge(st){const c={Received:'ok',Cancelled:'low'}[st]||'';return `<span class="badge ${c}">${st}</span>`}
+function vPO(){
+  const f=S.pof||'all',m=mon(today());
+  const all=db.pos.slice().sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.no.localeCompare(a.no));
+  const F={all:()=>true,Draft:d=>poStatus(d)==='Draft',Sent:d=>poStatus(d)==='Sent',Part:d=>poStatus(d)==='Part received',Received:d=>poStatus(d)==='Received',Overdue:poOverdue,Closed:d=>['Closed','Cancelled'].includes(poStatus(d))};
+  const list=all.filter(F[f]||F.all),live=db.pos.filter(poLive),od=db.pos.filter(poOverdue).length;
+  const rcv=db.purchases.filter(p=>p.poId&&mon(p.date)===m).reduce((a,p)=>a+num(p.total),0);
+  const rows=list.map(d=>{const st=poStatus(d),ov=poOverdue(d),can=poOpen(d)&&poPendQty(d)>0;
+    return [esc(d.no),dmy(d.date),esc(nm(db.parties,d.partyId)),d.delivery?(ov?`<span class="neg">${dmy(d.delivery)} (late)</span>`:dmy(d.delivery)):'-',inr(d.total),`<div class="prog" style="min-width:60px"><i style="width:${poPct(d)}%"></i></div><small>${poPct(d)}%</small>`,poBadge(st),
+    `<button class="sm" onclick="poView('${d.id}')">Open</button> ${can?`<button class="sm" onclick="poReceive('${d.id}')">Receive</button> `:''}<button class="sm sec" onclick="printDoc('${d.id}')">Print</button> <button class="sm wa" onclick="waBill('${d.id}')">WhatsApp</button> <button class="sm red" onclick="poDel('${d.id}')">Del</button>`]});
+  const tab=(k,l)=>`<a class="${f===k?'on':''}" onclick="S.pof='${k}';render()">${l}</a>`;
+  return `<h2>Purchase Orders</h2><div class="bar"><button onclick="docForm('po')">+ New Purchase Order</button><button class="sec" onclick="poSuggest()">Order low-stock items</button><button class="sec" onclick="expPO()">Export CSV</button><span class="sp"></span>${srchBox()}</div>
+  <div class="note" style="margin-bottom:8px">A purchase order does not change stock or the ledger. When the goods arrive click <b>Receive</b>: it opens a purchase bill with the pending items, and stock and the supplier ledger update when you save that bill.</div>
+  <div class="cards"><div class="card"><div class="l">Open orders</div><div class="v">${live.length}</div></div><div class="card"><div class="l">Value still to receive</div><div class="v">${inr(live.reduce((a,d)=>a+poPendVal(d),0))}</div></div><div class="card"><div class="l">Overdue</div><div class="v ${od?'neg':''}">${od}</div></div><div class="card"><div class="l">Received this month</div><div class="v">${inr(rcv)}</div></div></div>
+  <div class="tabs">${tab('all','All')}${tab('Draft','Draft')}${tab('Sent','Sent')}${tab('Part','Part received')}${tab('Overdue','Overdue')}${tab('Received','Received')}${tab('Closed','Closed / cancelled')}</div>
+  ${tbl(['No','Date','Supplier','Expected','Value','Received','Status',''],rows,'No purchase orders yet')}`}
+function poView(id){const po=byId(db.pos,id);if(!po)return;
+  const st=poStatus(po),L=poLines(po),rc=db.purchases.filter(x=>x.poId===id).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0),paid=poPaid(po),used=poUsedOf(po),can=poOpen(po)&&poPendQty(po)>0;
+  const lr=L.map(x=>{const it=byId(db.items,x.itemId)||{};return [esc(it.name),qf(x.qty)+' '+esc(it.unit||''),qf(x.recv),`<b class="${x.pend>0?'neg':''}">${qf(x.pend)}</b>`,inr(x.rate),inr(x.pend*x.rate*(1+num(x.gst)/100))]});
+  const rr=rc.map(x=>[esc(x.no),dmy(x.date),esc(x.billNo||''),inr(x.total),inr(x.paid),`<button class="sm sec" onclick="docForm('purchase','${x.id}')">Open</button>`]);
+  const b=(f,l,c)=>`<button class="${c||'sec'}" onclick="${f}">${l}</button>`;
+  showM(esc(po.no)+' - '+esc(nm(db.parties,po.partyId)),`<div class="note" style="margin-bottom:8px">Status: ${poBadge(st)} &nbsp; Date ${dmy(po.date)}${po.delivery?' &nbsp; Expected '+dmy(po.delivery):''} &nbsp; Value <b>${inr(po.total)}</b> &nbsp; Received ${poPct(po)}%</div>
+  ${tbl(['Item','Ordered','Received','Pending','PO rate','Pending value (with GST)'],lr,'-')}
+  <h3>Bills received against this PO</h3>${tbl(['Purchase no','Date','Supplier bill','Total','Paid',''],rr,'Nothing received yet')}
+  ${paid>0?`<div class="note" style="margin:8px 0">Advance paid on this PO: <b>${inr(paid)}</b>. Adjusted in bills: ${inr(used)}. Still with the supplier: <b>${inr(paid-used)}</b>.${st==='Cancelled'&&paid-used>0.5?' Record the refund under Parties &gt; Received.':''}</div>`:''}
+  ${po.ptext||po.dtext||po.ref||po.note?`<div class="note" style="margin:8px 0">${poTermsList(po).filter(r=>r[0]!=='Deliver to').map(r=>esc(r[0])+': '+esc(r[1])).join(' &nbsp;|&nbsp; ')}</div>`:''}
+  <div class="bar">${can?b("poReceive('"+id+"')",'Receive goods','')+'':''}${st!=='Cancelled'?b("billPay('"+id+"')",'Pay advance'):''}${st==='Draft'?b("poSet('"+id+"','Sent')",'Mark as sent'):''}${st==='Sent'?b("poSet('"+id+"','Draft')",'Back to draft'):''}${poOpen(po)&&rc.length?b("poSet('"+id+"','Closed')",'Close (short supply)'):''}${poOpen(po)&&!rc.length?b("poSet('"+id+"','Cancelled')",'Cancel PO','red'):''}${st==='Closed'||st==='Cancelled'?b("poSet('"+id+"','Sent')",'Reopen'):''}<span class="sp"></span>${b("printDoc('"+id+"')",'Print')}${b("printDoc('"+id+"','thermal')",'80mm')}${b("dlPdf('"+id+"')",'PDF')}${b("waBill('"+id+"')",'WhatsApp','wa')}${b("docForm('po','"+id+"')",'Edit')}${b('closeM()','Close window')}</div>`,true)}
+function poSuggest(){
+  if(!db.parties.length){alert('Add a supplier first.');return}
+  const low=db.items.filter(i=>num(i.minStock)>0&&stock(i.id)+poOnOrder(i.id)<=num(i.minStock));
+  if(!low.length){alert('No item is at or below its minimum level (counting what is already on order).');return}
+  docForm('po');D.lines=low.map(i=>({itemId:i.id,qty:Math.max(1,Math.ceil(num(i.minStock)*2-stock(i.id)-poOnOrder(i.id))),rate:i.rate||'',gst:i.gst}));
+  D.note='Suggested from low stock: order up to twice the minimum level';drawDoc()}
+function expPO(){const rows=[['PO no','Date','Supplier','Item','Ordered','Received','Pending','Rate','Expected','Status']];
+  db.pos.slice().sort((a,b)=>a.date<b.date?-1:1).forEach(d=>{poLines(d).forEach(x=>{const it=byId(db.items,x.itemId)||{};rows.push([d.no,d.date,nm(db.parties,d.partyId),it.name,x.qty,x.recv,x.pend,x.rate.toFixed(2),d.delivery||'',poStatus(d)])})});csv('purchase-orders',rows)}
 
 /* ============ Costing ============ */
 function vCost(){
@@ -806,8 +951,9 @@ function advForm(sid){openForm('Salary Advance – '+esc(nm(db.staff,sid)),[{k:'
 /* ============ Reports & messages ============ */
 function dailyText(d){
   const s=db.settings,sl=db.sales.filter(x=>x.type==='invoice'&&x.date===d),pu=db.purchases.filter(x=>x.date===d),pay=db.payments.filter(x=>x.date===d);
+  const pd2=(arr,dt)=>arr.reduce((a,x)=>a+(x.pays||[]).filter(z=>z.date===dt&&!z.fromPo).reduce((b,z)=>b+num(z.amount),0),0);
   const pd=(arr,dt)=>arr.reduce((a,x)=>a+(x.pays||[]).filter(z=>z.date===dt).reduce((b,z)=>b+num(z.amount),0),0);
-  const col=pay.filter(x=>x.dir==='in').reduce((a,x)=>a+num(x.amount),0)+pd(db.sales.filter(x=>x.type==='invoice'),d)+pd(db.orders.filter(x=>x.type==='order'&&x.status!=='Invoiced'),d),out=pay.filter(x=>x.dir==='out').reduce((a,x)=>a+num(x.amount),0)+pd(db.purchases,d)+pd(db.sales.filter(x=>x.type==='return'),d);
+  const col=pay.filter(x=>x.dir==='in').reduce((a,x)=>a+num(x.amount),0)+pd(db.sales.filter(x=>x.type==='invoice'),d)+pd(db.orders.filter(x=>x.type==='order'&&x.status!=='Invoiced'),d),out=pay.filter(x=>x.dir==='out').reduce((a,x)=>a+num(x.amount),0)+pd2(db.purchases,d)+pd(db.pos,d)+pd(db.sales.filter(x=>x.type==='return'),d);
   const pr=db.production.filter(x=>x.date===d),g=pr.reduce((a,x)=>a+num(x.good),0),r=pr.reduce((a,x)=>a+num(x.reject),0);
   const dt=db.downtime.filter(x=>x.date===d).reduce((a,x)=>a+num(x.mins),0),att=db.attendance[d]||{};
   const pres=db.staff.filter(x=>(att[x.id]||{}).s==='P').length,abs=db.staff.filter(x=>(att[x.id]||{}).s==='A').length;
@@ -829,7 +975,7 @@ function vRep(){
   <pre class="msg" id="rt">${esc(t)}</pre>
   <div class="bar"><button class="sec" onclick="navigator.clipboard.writeText($('#rt').textContent).then(()=>alert('Copied'))">Copy</button><button class="wa" onclick="wa(db.settings.phone,$('#rt').textContent)">Send on WhatsApp (to owner number in Settings)</button></div></div>
   <div class="panel"><h3 style="margin-top:0">GST summary – ${m}</h3>${tbl(['','Taxable','GST'],[['Sales (output)',inr(out.reduce((a,x)=>a+sg(x)*num(x.taxable),0)),inr(og)],['Purchases (input credit)',inr(inp.reduce((a,x)=>a+num(x.taxable),0)),inr(ig)],['<b>Net GST payable (approx.)</b>','',`<b>${inr(og-ig)}</b>`]])}<div class="note">For guidance only – confirm with your CA before filing.</div></div>
-  <div class="panel"><h3 style="margin-top:0">Export to Excel (CSV)</h3><div class="bar"><button class="sec" onclick="expSales()">Sales / GST register</button><button class="sec" onclick="expPur()">Purchase register</button><button class="sec" onclick="expStock()">Stock list</button><button class="sec" onclick="expHSN()">HSN summary</button><button class="sec" onclick="expBal()">Party balances</button></div></div>
+  <div class="panel"><h3 style="margin-top:0">Export to Excel (CSV)</h3><div class="bar"><button class="sec" onclick="expSales()">Sales / GST register</button><button class="sec" onclick="expPur()">Purchase register</button><button class="sec" onclick="expPO()">Purchase orders</button><button class="sec" onclick="expStock()">Stock list</button><button class="sec" onclick="expHSN()">HSN summary</button><button class="sec" onclick="expBal()">Party balances</button></div></div>
   <div class="panel"><h3 style="margin-top:0">Profit & Loss (approx.) - ${m}</h3>${tbl(['','Amount'],[['Sales (excl. GST, net of credit notes)',inr(snet)],['Purchases (excl. GST)',inr(pnet)],['Expenses',inr(exT)],['Staff wages',inr(wgT)],['<b>Profit / (Loss)</b>',`<b class="${pl>=0?'pos':'neg'}">${inr(pl)}</b>`]])}<div class="note">Based on purchases made in the month, not stock actually used. For exact profit, your CA should value opening and closing stock.</div></div>
   <h3>Payment reminders</h3><div class="bar">${srchBox()}</div>${tbl(['Party','Phone','Due','Message'],rem.map(x=>{const msg=`Dear ${x[0].name},\nYour outstanding balance with ${db.settings.company} is ${inr(x[1])}. Kindly arrange the payment at the earliest.\nThank you.`;return [esc(x[0].name),esc(x[0].phone),inr(x[1]),`<button class="sm wa" onclick='wa(${JSON.stringify(x[0].phone||'')},${JSON.stringify(msg)})'>WhatsApp</button>`]}),'No pending receivables')}`;
 }
@@ -846,7 +992,7 @@ function appPanel(){const v=window.bottlebookLicenseInfo&&window.bottlebookLicen
   return `<div class="panel"><h3 style="margin-top:0">This app</h3><div class="note" style="margin-bottom:8px">Version ${esc(window.BOTTLEBOOK_VERSION||'')} | Licensed to: ${esc((v&&v.customerName)||'-')} ${v&&v.tier?'('+esc(v.tier)+')':''} | Support: 7030600711</div>
   <div class="bar"><button class="sec" onclick="window.bottlebookCheckUpdate&&window.bottlebookCheckUpdate(true)">Check for updates</button><button class="sec" onclick="window.bottlebookCheckWa().then(ok=>{toast(ok?'WhatsApp app found':'WhatsApp app not found - WhatsApp Web will be used',4000)})">Check WhatsApp app</button></div></div>`}
 function vSet(){const s=db.settings,f=(k,l,full)=>`<div class="fld" ${full?'style="grid-column:1/-1"':''}><label>${l}</label><input value="${esc(s[k])}" onchange="db.settings.${k}=this.value;save()"></div>`;
-  return `<h2>Settings & Backup</h2><div class="panel"><div class="g2">${f('company','Company name',1)}${f('address','Address',1)}${f('gstin','GSTIN')}${f('phone','Owner mobile (daily report goes here)')}${f('state','Your state')}${f('bank','Bank details for invoice')}${f('invPrefix','Invoice prefix')}${f('purPrefix','Purchase prefix')}${f('chPrefix','Challan prefix')}${f('pin','Owner PIN (leave empty for no lock)')}${f('staffPin','Staff PIN (no delete, no reports/wages/settings)')}${f('upi','UPI ID for bill QR (e.g. name@bank)')}<div class="fld"><label>When you click WhatsApp send</label><select onchange="db.settings.waMode=this.value;save()"><option value="auto" ${(s.waMode||'auto')==='auto'?'selected':''}>Open WhatsApp app first, WhatsApp Web if the app is not available</option><option value="app" ${s.waMode==='app'?'selected':''}>WhatsApp app only</option><option value="web" ${s.waMode==='web'?'selected':''}>WhatsApp Web only</option></select></div><div class="fld"><label>Bill paper (Print button)</label><select onchange="db.settings.paper=this.value;save()"><option value="a4" ${s.paper!=='thermal'?'selected':''}>A4 sheet</option><option value="thermal" ${s.paper==='thermal'?'selected':''}>Thermal roll 80mm</option></select></div>${f('ordPrefix','Order prefix')}${f('quoPrefix','Quotation prefix')}${f('cnPrefix','Credit note prefix')}${f('terms','Invoice terms',1)}</div></div>
+  return `<h2>Settings & Backup</h2><div class="panel"><div class="g2">${f('company','Company name',1)}${f('address','Address',1)}${f('gstin','GSTIN')}${f('phone','Owner mobile (daily report goes here)')}${f('state','Your state')}${f('bank','Bank details for invoice')}${f('invPrefix','Invoice prefix')}${f('purPrefix','Purchase prefix')}${f('poPrefix','Purchase order prefix')}${f('poPay','Default payment terms on purchase orders')}${f('poTerms','Terms printed on purchase orders',1)}${f('chPrefix','Challan prefix')}${f('pin','Owner PIN (leave empty for no lock)')}${f('staffPin','Staff PIN (no delete, no reports/wages/settings)')}${f('upi','UPI ID for bill QR (e.g. name@bank)')}<div class="fld"><label>When you click WhatsApp send</label><select onchange="db.settings.waMode=this.value;save()"><option value="auto" ${(s.waMode||'auto')==='auto'?'selected':''}>Open WhatsApp app first, WhatsApp Web if the app is not available</option><option value="app" ${s.waMode==='app'?'selected':''}>WhatsApp app only</option><option value="web" ${s.waMode==='web'?'selected':''}>WhatsApp Web only</option></select></div><div class="fld"><label>Bill paper (Print button)</label><select onchange="db.settings.paper=this.value;save()"><option value="a4" ${s.paper!=='thermal'?'selected':''}>A4 sheet</option><option value="thermal" ${s.paper==='thermal'?'selected':''}>Thermal roll 80mm</option></select></div>${f('ordPrefix','Order prefix')}${f('quoPrefix','Quotation prefix')}${f('cnPrefix','Credit note prefix')}${f('terms','Invoice terms',1)}</div></div>
   <div class="panel"><h3 style="margin-top:0">Stamp & Signature on bills</h3><p class="note">Upload a photo or scan of your company stamp and the owner's signature. Tick "remove white background" so only the ink shows. Images are saved inside this software.</p>
   <div class="g2"><div class="fld"><label>Company stamp</label>${s.stamp?`<div style="background:var(--head);border:1px solid var(--bd);border-radius:4px;padding:8px;margin-bottom:6px"><img src="${s.stamp}" style="max-height:80px"></div><button class="sm red" onclick="sealDel('stamp')">Remove stamp</button> `:''}<input type="file" accept="image/*" onchange="sealUpload('stamp',this)"></div>
   <div class="fld"><label>Signature</label>${s.sign?`<div style="background:var(--head);border:1px solid var(--bd);border-radius:4px;padding:8px;margin-bottom:6px"><img src="${s.sign}" style="max-height:80px"></div><button class="sm red" onclick="sealDel('sign')">Remove signature</button> `:''}<input type="file" accept="image/*" onchange="sealUpload('sign',this)"></div></div>

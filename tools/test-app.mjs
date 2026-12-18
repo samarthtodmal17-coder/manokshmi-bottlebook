@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { launch, tmpDir, cleanup } from './_app.mjs';
 import { makeT, sleep } from './_driver.mjs';
 const t = makeT('app');
-const ARRS = ['parties','items','sales','purchases','payments','production','machines','moulds','downtime','maint','staff','advances','orders','expenses','trash'], METAK = ['settings','counters','attendance','cost','log'];
+const ARRS = ['parties','items','sales','purchases','payments','production','machines','moulds','downtime','maint','staff','advances','orders','pos','expenses','trash'], METAK = ['settings','counters','attendance','cost','log'];
 const J = x => JSON.stringify(x);
 // Does the database hold exactly what the app has in memory?
 function memMatchesDb(a){
