@@ -260,6 +260,34 @@ rep("${methodLines().length?'<br><br><b>Payment methods:</b><br>'+methodLines().
 rep("{const ml=methodLines();if(ml.length){ly+=10;","{const ml=methodLines();if(ml.length&&d.type!=='po'){ly+=10;")
 rep("<td style=\"width:90px\"><input type=\"number\" step=\"any\" value=\"${esc(l.qty)}\"","<td style=\"width:120px\"><input type=\"number\" step=\"any\" value=\"${esc(l.qty)}\"")
 
+# ---- 7c. settings by section, PIN recovery, search everywhere, quantity stepper, bulk WhatsApp (version 0.1.3) ----
+UX=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'ux-module.js'),encoding='utf-8').read()
+# remove the old single-page settings screen, the new one is in the module
+a=s.index("function vSet(){const s=db.settings,f=(k,l,full)=>")
+e=s.index("Erase everything</button></div></div>`}\n",a)+len("Erase everything</button></div></div>`}\n")
+assert e-a<9000, e-a
+s=s[:a]+s[e:]
+rep("\n/* ============ Costing ============ */","\n"+UX+"\n/* ============ Costing ============ */")
+# navigation
+rep("['parties','','Parties & Ledger'],","['parties','','Parties & Ledger'],['bulk','','Bulk WhatsApp'],")
+rep("purch:vPurch,po:vPO,","purch:vPurch,po:vPO,bulk:vBulk,")
+# lock screen: forgot PIN
+rep("""<div id="pe" class="neg" style="margin-top:8px"></div></div></div>""","""<div id="pe" class="neg" style="margin-top:8px"></div><a style="display:block;margin-top:10px;cursor:pointer;font-size:13px;text-decoration:underline" onclick="fgOpen()">Forgot PIN?</a>
+<div id="fgbox" style="display:none;text-align:left;margin-top:10px"><p class="note" style="margin:0 0 8px"><b>Owner:</b> enter your recovery key (or the licence key you received when you bought this software) and choose a new PIN. Your data is not touched. <b>Staff:</b> ask the owner to set a new staff PIN in Settings.</p>
+<input id="fgk" placeholder="Recovery key or licence key" autocomplete="off" style="margin-bottom:6px"><input id="fgn1" type="password" inputmode="numeric" maxlength="8" placeholder="New owner PIN (4 to 8 digits)" autocomplete="new-password" style="margin-bottom:6px"><input id="fgn2" type="password" inputmode="numeric" maxlength="8" placeholder="Repeat new PIN" autocomplete="new-password" style="margin-bottom:6px" onkeydown="if(event.key==='Enter')fgReset()">
+<label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:8px"><input type="checkbox" id="fgclr" style="width:auto"> Also remove the staff PIN</label><button onclick="fgReset()" style="width:100%">Set new PIN</button><div id="fgmsg" class="neg" style="margin-top:6px"></div></div></div></div>""")
+# quantity box and quick add of a customer
+rep("""<td style="width:120px"><input type="number" step="any" value="${esc(l.qty)}" oninput="D.lines[${i}].qty=this.value;tots()"></td>""","""<td style="width:170px"><div class="stp"><button type="button" tabindex="-1" onclick="qtyStep(this,${i},-1)">&minus;</button><input type="text" inputmode="decimal" value="${esc(l.qty)}" oninput="qtyIn(${i},this)" onfocus="this.select()"><button type="button" tabindex="-1" onclick="qtyStep(this,${i},1)">+</button></div></td>""")
+rep("""<select onchange="pickParty(this.value)"><option value="">Select</option>${parties.map(p=>`<option value="${p.id}" ${p.id===D.partyId?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>""","""<select onchange="pickParty(this.value)"><option value="">Select</option>${parties.map(p=>`<option value="${p.id}" ${p.id===D.partyId?'selected':''}>${esc(p.name)}</option>`).join('')}</select>${D.type==='quote'||D.type==='order'||D.type==='invoice'||D.type==='challan'||isP?`<div style="margin-top:4px"><a style="cursor:pointer;font-size:12px;text-decoration:underline" onclick="qpToggle()">+ New ${isP?'supplier':'customer'}</a></div><div id="qp" style="display:none;margin-top:6px;gap:6px"><input id="qpn" placeholder="Name" style="margin-bottom:4px"><input id="qpp" placeholder="Mobile (optional)" inputmode="numeric" style="margin-bottom:4px"><button type="button" class="sm" onclick="qpAdd()">Add and select</button></div>`:''}</div>""")
+# css
+rep("</style>",""".tabs a{cursor:pointer}
+.sech{display:flex;align-items:center;gap:12px}.dirty{font-size:12px;background:#fff3cd;color:#6b5200;border:1px solid #ecd48a;border-radius:10px;padding:1px 9px}
+.stp{display:flex;align-items:stretch}.stp input{width:72px;text-align:center;border-radius:0!important;margin:0!important}.stp button{width:36px;border:1px solid var(--bd);background:var(--head);color:var(--tx);font:600 18px/1 inherit;cursor:pointer;padding:0}.stp button:first-child{border-radius:5px 0 0 5px}.stp button:last-child{border-radius:0 5px 5px 0}.stp button:hover{background:var(--bd)}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}input[type=number]{-moz-appearance:textfield;appearance:textfield}
+.tsearch,.ssearch{display:block;max-width:320px;margin:0 0 6px}.ssearch{max-width:100%;font-size:12px;padding:4px 8px}
+#lock .bx{max-width:360px}
+</style>""")
+
 # ---- 8. boot ----
 BOOT=r"""(async function boot(){
  try{

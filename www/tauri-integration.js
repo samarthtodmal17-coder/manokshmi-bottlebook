@@ -10,7 +10,7 @@
   var IS_TAURI = !!(window.__TAURI__ && window.__TAURI__.core);
   window.IS_TAURI = IS_TAURI;
 
-  var APP_VERSION = '0.1.2';
+  var APP_VERSION = '0.1.3';
   var PRODUCT_ID = 'manokshmi-bottlebook';
   var LICENSE_API_BASE = 'https://licensing-platform.pages.dev';
   var LICENSE_STORAGE_KEY = 'bottleBookLicense_v1';
@@ -211,6 +211,7 @@
     return gateOpen;
   }
 
+  window.bottlebookCheckLicenseKey = function(k){ var r = getLicense(); function n(x){ return String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,''); } return !!(r && r.ok && r.licenseKey && n(k).length >= 8 && n(k) === n(r.licenseKey)); };
   window.bottlebookLicenseInfo = function(){ var r = getLicense(); return r ? {customerName: r.customerName, tier: r.tier, activatedAt: r.activatedAt, lastCheckedAt: r.lastCheckedAt, deviceId: r.deviceId} : null; };
   // Awaited by startApp() BEFORE any data is loaded: an unlicensed copy never reads the database.
   window.ensureLicensed = async function(){
