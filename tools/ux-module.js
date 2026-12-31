@@ -1,5 +1,5 @@
 /* ============ Settings by section (each with its own Save), PIN recovery, searchable lists, quantity stepper ============ */
-const SETSEC=[['biz','Business'],['bill','Bills & printing'],['num','Numbering'],['po','Purchase orders'],['pay','Payments'],['sec','Security'],['app','App & licence'],['data','Data & backup']];
+const SETSEC=[['biz','Business'],['bill','Bills & printing'],['num','Numbering'],['po','Purchase orders'],['pay','Payments'],['gqr','UPI QR on bills'],['sec','Security'],['app','App & licence'],['data','Data & backup']];
 function secHead(id,title,note){return `<div class="sech"><h3 style="margin:0">${title}</h3><span class="dirty" style="display:none">Unsaved changes</span></div>${note?`<p class="note" style="margin:4px 0 10px">${note}</p>`:''}`}
 function secBar(id,label){return `<div class="bar" style="margin-top:10px"><button onclick="saveSec('${id}')">${label||'Save'}</button><span class="note">Nothing in this section changes until you click Save.</span></div>`}
 function secDirty(el){const p=el.closest('.panel');if(!p)return;p.dataset.dirty='1';const d=p.querySelector('.dirty');if(d)d.style.display='inline-block'}
@@ -12,6 +12,7 @@ function saveSec(id){
     if(vals.gstin&&!/^[0-9A-Za-z]{15}$/.test(vals.gstin)&&!confirm('A GSTIN has 15 letters/digits. Save "'+vals.gstin+'" anyway?'))return;
     if(vals.upi&&!/^[\w.\-]{2,}@[A-Za-z0-9]{2,}$/.test(vals.upi)&&!confirm('The UPI ID should look like name@bank. Save "'+vals.upi+'" anyway?'))return;
     if(vals.gstin)vals.gstin=vals.gstin.toUpperCase()}
+  if(id==='gqr'){if(vals.gqrMode==='img'&&!st.gqr){alert('Upload your QR picture first.');return}if(vals.gqrMode==='upi'&&!st.upi){alert('Enter your UPI ID under Business details first.');return}}
   if(id==='num'){for(const k of Object.keys(vals)){if(!vals[k]){alert('A prefix cannot be empty.');return}}}
   Object.assign(st,vals);save();p.dataset.dirty='';const d=p.querySelector('.dirty');if(d)d.style.display='none';toast('Saved',2500);render()}
 function secGo(id){const e=$('#sec-'+id);if(e)e.scrollIntoView({behavior:'smooth',block:'start'})}
@@ -82,6 +83,9 @@ function vSet(){
   ${P('biz','Business details','These appear on every bill, report and message.',`<div class="g2">${f('company','Company name *',{full:1})}${f('address','Address',{full:1})}${f('gstin','GSTIN')}${f('phone','Owner mobile (daily report goes here)')}${f('state','Your state')}${f('upi','UPI ID for bill QR (e.g. name@bank)')}${f('bank','Bank details for invoice',{full:1})}</div>`)}
   ${P('bill','Bills & printing','How bills are printed and sent.',`<div class="g2">${sel('paper','Bill paper (Print button)',[['a4','A4 sheet'],['thermal','Thermal roll 80mm']],'a4')}${sel('waMode','When you click WhatsApp send',[['auto','Open WhatsApp app first, WhatsApp Web if the app is not available'],['app','WhatsApp app only'],['web','WhatsApp Web only']],'auto')}${sel('showSeal','Stamp & signature on bills',[['yes','Show on bills'],['no','Do not show']],'yes')}${f('terms','Invoice terms',{full:1,ta:1})}</div>`)}
   ${P('stamp','Stamp & signature','Upload a photo or scan of your company stamp and the owner\'s signature.',sealBody,false)}
+  ${P('gqr','General UPI QR on bills','Your own QR code (no amount) printed on every bill, so customers can scan it and type the amount themselves.',`<div class="g2">${sel('gqrMode','QR on bills',[['off','Do not show'],['img','My own QR picture (uploaded below)'],['upi','Make a QR from my UPI ID (Business details)']],'off')}${sel('gqrScope','Show it on',[['all','All bills: invoices, orders and quotations'],['inv','Invoices only']],'all')}${f('gqrText','Text under the QR',{ph:'Scan to pay by UPI'})}</div>
+  <div class="fld"><label>Your QR picture (from GPay / PhonePe / Paytm / your bank: take a screenshot and crop it to just the QR)</label><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${s.gqr?`<div style="background:#fff;border:1px solid var(--bd);border-radius:4px;padding:6px"><img src="${s.gqr}" style="width:120px;height:120px;object-fit:contain"></div><button class="sm red" onclick="sealDel('gqr')">Remove picture</button>`:''}<input type="file" accept="image/*" onchange="gqrUpload(this)"></div></div>
+  <p class="note">If a bill already has a payment QR for a particular amount, that one is shown instead. Scan your QR with a phone once to check it before you give bills to customers.</p>`)}
   ${P('num','Numbering (prefixes)','The letters in front of the bill numbers, for example INV-0001. Changing a prefix affects new bills only.',`<div class="g2">${f('invPrefix','Invoice prefix')}${f('chPrefix','Challan prefix')}${f('ordPrefix','Order prefix')}${f('quoPrefix','Quotation prefix')}${f('cnPrefix','Credit note prefix')}${f('purPrefix','Purchase prefix')}${f('poPrefix','Purchase order prefix')}</div>`)}
   ${P('po','Purchase orders','Defaults for new purchase orders.',`<div class="g2">${f('poPay','Default payment terms on purchase orders')}${f('poTerms','Terms printed on purchase orders',{full:1,ta:1})}</div>`)}
   <div id="sec-pay">${methodsPanel()}${termsPanel()}</div>
@@ -180,3 +184,20 @@ function vBulk(){
 function bulkCount(){const B=bulkB(),A=bulkAudience(),R=bulkRecips(),no=A.filter(x=>!bulkPhone(x.p)).length;
   const c=$('#bulkcount');if(c)c.textContent=(B.aud==='pick'?R.length+' ticked. ':A.length+' people match. ')+(B.aud!=='pick'?R.length+' have a valid mobile number and will get the message.':'')+(no?' '+no+' have no valid mobile number and are skipped.':'');
   const n=$('#bulkn');if(n)n.textContent=R.length+' will be messaged';}
+/* ============ General UPI QR on every bill (no amount) ============ */
+const gqrLink=()=>`upi://pay?pa=${db.settings.upi}&pn=${encodeURIComponent(db.settings.company)}&cu=INR`;
+function gqrOn(d){const s=db.settings;if(!d||!s.gqrMode||s.gqrMode==='off')return false;
+  if(!(s.gqrScope==='inv'?['invoice']:['invoice','order','quote']).includes(d.type))return false;
+  return s.gqrMode==='img'?!!s.gqr:!!s.upi}
+function gqrInner(px){const s=db.settings,cap=esc(s.gqrText||'Scan to pay by UPI');
+  return (s.gqrMode==='img'?`<img src="${s.gqr}" style="width:${px}px;height:${px}px;object-fit:contain">`:qrSvg(gqrLink(),px))+`<br>${cap}`+(s.gqrMode==='upi'&&s.upi?`<br>${esc(s.upi)}`:'')}
+function gqrCanvas(x,ly,T){const s=db.settings,sz=150;x.fillStyle='#fff';x.fillRect(30,ly,sz,sz);x.strokeStyle='#e3e6e9';x.strokeRect(30,ly,sz,sz);
+  if(s.gqrMode==='img'){const im=SEAL.gqr;if(im&&im.complete&&im.naturalWidth){const k=Math.min((sz-10)/im.naturalWidth,(sz-10)/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k;x.drawImage(im,30+(sz-w)/2,ly+(sz-h)/2,w,h)}}
+  else{const M=qrMatrix(gqrLink()),cell=Math.max(1,Math.floor(sz/(M.length+6))),off=Math.floor((sz-cell*(M.length+6))/2);x.fillStyle='#000';M.forEach((r,j)=>r.forEach((v,i)=>{if(v)x.fillRect(30+off+(i+3)*cell,ly+off+(j+3)*cell,cell,cell)}))}
+  T(s.gqrText||'Scan to pay by UPI',30+sz+16,ly+70,'bold 14px Arial');if(s.gqrMode==='upi'&&s.upi)T(s.upi,30+sz+16,ly+92,'12px Arial','left','#6b7680');return sz+10}
+function gqrUpload(el){const f=el.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{const im=new Image();im.onload=()=>{
+    if(Math.max(im.width,im.height)/Math.min(im.width,im.height)>1.3&&!confirm('This picture is not square. Please crop it to just the QR code (no phone screen or name around it) so it scans well. Use it anyway?'))return;
+    const k=Math.min(1,480/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+    db.settings.gqr=c.toDataURL('image/png');if(!db.settings.gqrMode||db.settings.gqrMode==='off')db.settings.gqrMode='img';logA('UPI QR picture uploaded');save();loadSeals();render();toast('QR saved. It now appears on your bills.',4000)};
+    im.onerror=()=>alert('That file could not be read as a picture.');im.src=r.result};r.readAsDataURL(f)}

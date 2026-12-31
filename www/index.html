@@ -106,7 +106,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <script src="tauri-integration.js"></script>
 <script>
 /* ============ Core ============ */
-const DEF=()=>({settings:{company:'Your Bottle Company',gstin:'',address:'',phone:'',state:'Maharashtra',invPrefix:'INV-',ordPrefix:'ORD-',quoPrefix:'QT-',cnPrefix:'CN-',lockDays:0,waMode:'auto',defPayTerms:'',methods:[{id:'cash',name:'Cash',on:true,details:''},{id:'upi',name:'UPI',on:true,details:''},{id:'bank',name:'Bank transfer',on:true,details:''},{id:'cheque',name:'Cheque',on:true,details:''}],payTerms:[{id:'full',name:'100% on delivery',stages:[{label:'On delivery',pct:100}]},{id:'half',name:'50% advance + 50% on delivery',stages:[{label:'Advance',pct:50},{label:'On delivery',pct:50}]},{id:'adv',name:'100% advance',stages:[{label:'Advance',pct:100}]},{id:'three',name:'30% advance, 40% on dispatch, 30% after 15 days',stages:[{label:'Advance',pct:30},{label:'On dispatch',pct:40},{label:'After 15 days',pct:30}]}],upi:'',stamp:'',sign:'',showSeal:'yes',pin:'',staffPin:'',paper:'a4',purPrefix:'PUR-',chPrefix:'CH-',poPrefix:'PO-',poPay:'',poTerms:'Supply strictly as per the quantity, rate and specification on this order. Quote the PO number on your challan and bill. Goods that do not match the order may be rejected.',bank:'',terms:'Goods once sold will not be taken back. Subject to local jurisdiction.'},
+const DEF=()=>({settings:{company:'Your Bottle Company',gstin:'',address:'',phone:'',state:'Maharashtra',invPrefix:'INV-',ordPrefix:'ORD-',quoPrefix:'QT-',cnPrefix:'CN-',lockDays:0,waMode:'auto',defPayTerms:'',methods:[{id:'cash',name:'Cash',on:true,details:''},{id:'upi',name:'UPI',on:true,details:''},{id:'bank',name:'Bank transfer',on:true,details:''},{id:'cheque',name:'Cheque',on:true,details:''}],payTerms:[{id:'full',name:'100% on delivery',stages:[{label:'On delivery',pct:100}]},{id:'half',name:'50% advance + 50% on delivery',stages:[{label:'Advance',pct:50},{label:'On delivery',pct:50}]},{id:'adv',name:'100% advance',stages:[{label:'Advance',pct:100}]},{id:'three',name:'30% advance, 40% on dispatch, 30% after 15 days',stages:[{label:'Advance',pct:30},{label:'On dispatch',pct:40},{label:'After 15 days',pct:30}]}],upi:'',stamp:'',sign:'',showSeal:'yes',pin:'',staffPin:'',paper:'a4',purPrefix:'PUR-',chPrefix:'CH-',poPrefix:'PO-',gqrMode:'off',gqrScope:'all',gqrText:'Scan to pay by UPI',gqr:'',poPay:'',poTerms:'Supply strictly as per the quantity, rate and specification on this order. Quote the PO number on your challan and bill. Goods that do not match the order may be rejected.',bank:'',terms:'Goods once sold will not be taken back. Subject to local jurisdiction.'},
 parties:[],items:[],sales:[],purchases:[],payments:[],production:[],machines:[],moulds:[],downtime:[],maint:[],staff:[],attendance:{},advances:[],orders:[],pos:[],expenses:[],log:[],trash:[],counters:{sale:0,pur:0,ch:0,ord:0,quo:0,cn:0,po:0}});
 let db=DEF();
 /* ============ Storage: SQLite file (bottlebook.db) through sqlite-adapter.js ============
@@ -346,7 +346,7 @@ function termsPanel(){const pt=db.settings.payTerms||[];return `<div class="pane
 
 /* ============ Stamp & signature ============ */
 const SEAL={stamp:null,sign:null};
-function loadSeals(){['stamp','sign'].forEach(k=>{if(db.settings[k]){const i=new Image();i.src=db.settings[k];SEAL[k]=i}else SEAL[k]=null})}
+function loadSeals(){['stamp','sign','gqr'].forEach(k=>{if(db.settings[k]){const i=new Image();i.src=db.settings[k];SEAL[k]=i}else SEAL[k]=null})}
 function sealUpload(kind,el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{
   const k=Math.min(1,360/im.width,200/im.height),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));const x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);
   if(($('#bgrem')||{}).checked){const d=x.getImageData(0,0,c.width,c.height),a=d.data;for(let i=0;i<a.length;i+=4){const m=Math.min(a[i],a[i+1],a[i+2]);if(m>235)a[i+3]=0;else if(m>200)a[i+3]=Math.round(a[i+3]*(235-m)/35)}x.putImageData(d,0,0)}
@@ -477,6 +477,7 @@ function invoiceCanvas(d,SC){SC=SC||1;
   {const sc=schedule(d);if(sc){ly+=12;T('PAYMENT SCHEDULE',30,ly,'bold 11px Arial','left','#6b7680');ly+=18;sc.forEach(r=>{T(r.label+' '+r.pct+'%   ₹'+r.amt.toFixed(2),30,ly,'12px Arial');T(r.status==='paid'?'Received':r.status==='part'?'Part received':'Due',330,ly,'bold 12px Arial','left',r.status==='paid'?'#2f7d4f':'#b3392f');ly+=17})}}
   if(showQR){ly+=12;const qa=qrAmt(d),M=qrMatrix(upiLink(qa,d.no)),cell=Math.floor(170/(M.length+6)),sz=cell*(M.length+6);x.fillStyle='#fff';x.fillRect(30,ly,sz,sz);x.strokeStyle='#e3e6e9';x.strokeRect(30,ly,sz,sz);x.fillStyle='#000';M.forEach((r,j)=>r.forEach((v,i)=>{if(v)x.fillRect(30+(i+3)*cell,ly+(j+3)*cell,cell,cell)}));
    T(qa<due-0.5?'Scan to pay now (part payment)':'Scan to pay by UPI',30+sz+16,ly+40,'bold 14px Arial');T('Amount: ₹'+qa.toFixed(2),30+sz+16,ly+62,'13px Arial');if(qa<due-0.5)T('Balance after this: ₹'+(due-qa).toFixed(2),30+sz+16,ly+100,'12px Arial','left','#6b7680');T(s.upi,30+sz+16,ly+82,'12px Arial','left','#6b7680');ly+=sz+10}
+  if(!showQR&&gqrOn(d)){ly+=12;ly+=gqrCanvas(x,ly,T)}
   {const ml=methodLines();if(ml.length&&d.type!=='po'){ly+=10;T('PAYMENT METHODS',30,ly,'bold 11px Arial','left','#6b7680');ly+=18;ml.forEach(m=>wrapT(x,m,520,'12px Arial').forEach(w=>{T(w,30,ly,'12px Arial');ly+=16}))}}
  }
  let ye=Math.max(ly,ry)+20;
@@ -700,7 +701,7 @@ function printDocA4(id){
   $('#pa').innerHTML=`<div class="inv"><div class="hd"><h1>${esc(s.company)}</h1>${esc(s.address)}<br>${s.gstin?'GSTIN: '+esc(s.gstin)+' | ':''}${s.phone?'Mob: '+esc(s.phone):''}<br><b>${title}</b></div>
   <table><tr><td><b>No:</b> ${esc(d.no)}<br><b>Date:</b> ${dmy(d.date)}<br>${d.vehicle?'<b>Vehicle:</b> '+esc(d.vehicle):''}${d.delivery?'<b>Delivery by:</b> '+dmy(d.delivery):''}</td><td><b>${d.type==='po'?'Supplier':'Party'}:</b> ${esc(p.name)}<br>${esc(p.address)}<br>${p.gstin?'GSTIN: '+esc(p.gstin)+'<br>':''}State: ${esc(p.state)}</td></tr></table><br>
   <table><thead><tr><th>#</th><th>Description</th><th>HSN</th><th>Qty</th>${isC?'':'<th>Rate</th><th>GST</th><th>Amount</th>'}</tr></thead><tbody>${rows}</tbody></table>
-  ${isC?'<br><br><br><div>Receiver\'s signature: ____________________ &nbsp;&nbsp;&nbsp; Authorised signatory: ____________________</div>'+sealHtml().replace('margin-top:6px','margin-top:6px;text-align:right'):`<table style="margin-top:6px"><tr><td style="width:55%"><b>Amount in words:</b><br>Rupees ${words(c.total)} Only${methodLines().length&&d.type!=='po'?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}${showQR?'<br><br>'+qrSvg(upiLink(qrAmt(d),d.no),120)+'<br>Scan to pay '+inr(qrAmt(d))+(qrAmt(d)<due-0.5?' now (part payment)':' by UPI')+'<br>'+esc(s.upi):''}</td><td class="tr">Taxable value: ${c.taxable.toFixed(2)}<br>${ig?'IGST: '+c.igst.toFixed(2):'CGST: '+c.cgst.toFixed(2)+'<br>SGST: '+c.sgst.toFixed(2)}<br>Round off: ${c.round.toFixed(2)}<br><b style="font-size:15px">TOTAL: ₹${c.total.toFixed(2)}</b>${lab?(d.pays||[]).map(x=>'<br>'+lab+' '+dmy(x.date)+': '+num(x.amount).toFixed(2)).join(''):''}${d.type==='invoice'||d.type==='order'||d.type==='po'?'<br>Balance: '+due.toFixed(2):''}</td></tr></table>
+  ${isC?'<br><br><br><div>Receiver\'s signature: ____________________ &nbsp;&nbsp;&nbsp; Authorised signatory: ____________________</div>'+sealHtml().replace('margin-top:6px','margin-top:6px;text-align:right'):`<table style="margin-top:6px"><tr><td style="width:55%"><b>Amount in words:</b><br>Rupees ${words(c.total)} Only${methodLines().length&&d.type!=='po'?'<br><br><b>Payment methods:</b><br>'+methodLines().map(esc).join('<br>'):''}${showQR?'<br><br>'+qrSvg(upiLink(qrAmt(d),d.no),120)+'<br>Scan to pay '+inr(qrAmt(d))+(qrAmt(d)<due-0.5?' now (part payment)':' by UPI')+'<br>'+esc(s.upi):gqrOn(d)?'<br><br>'+gqrInner(120):''}</td><td class="tr">Taxable value: ${c.taxable.toFixed(2)}<br>${ig?'IGST: '+c.igst.toFixed(2):'CGST: '+c.cgst.toFixed(2)+'<br>SGST: '+c.sgst.toFixed(2)}<br>Round off: ${c.round.toFixed(2)}<br><b style="font-size:15px">TOTAL: ₹${c.total.toFixed(2)}</b>${lab?(d.pays||[]).map(x=>'<br>'+lab+' '+dmy(x.date)+': '+num(x.amount).toFixed(2)).join(''):''}${d.type==='invoice'||d.type==='order'||d.type==='po'?'<br>Balance: '+due.toFixed(2):''}</td></tr></table>
   ${(()=>{const sc=schedule(d);return sc?'<p style="font-size:12px"><b>Payment terms:</b> '+sc.map(r=>esc(r.label)+' '+r.pct+'% (Rs. '+r.amt.toFixed(2)+') - '+(r.status==='paid'?'received':r.status==='part'?'part received':'due')).join('; ')+'</p>':''})()}${d.type==='po'?poTermsHtml(d):`<p style="font-size:11px"><b>Terms:</b> ${esc(s.terms)}</p>`}<br><div class="tr">For ${esc(s.company)}${sealHtml()||'<br><br><br>'}Authorised signatory</div>`}</div>`;
   printNow('a4');
 }
@@ -716,7 +717,7 @@ function thermalHtml(d){
   ${L('No: '+esc(d.no),dmy(d.date))}<div>${d.type==='po'?'Supplier':'Party'}: ${esc(p.name||'')}</div>${p.gstin?'<div>GSTIN: '+esc(p.gstin)+'</div>':''}${d.vehicle?'<div>Vehicle: '+esc(d.vehicle)+'</div>':''}<hr>
   ${rows}<hr>
   ${isC?'<div class="tc">Receiver sign: ____________</div>':L('Taxable',c.taxable.toFixed(2))+(ig?L('IGST',c.igst.toFixed(2)):L('CGST',c.cgst.toFixed(2))+L('SGST',c.sgst.toFixed(2)))+L('Round off',c.round.toFixed(2))+L('TOTAL','Rs '+c.total.toFixed(2),'tb tbig')+(lab?(d.pays||[]).map(x=>L(lab+' '+dmy(x.date),num(x.amount).toFixed(2))).join(''):'')+((d.type==='invoice'||d.type==='order'||d.type==='po')?L('Balance due',due.toFixed(2),'tb'):'')}
-  ${showQR?`<hr><div class="tc">${qrSvg(upiLink(qrAmt(d),d.no),150)}<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:''}
+  ${showQR?`<hr><div class="tc">${qrSvg(upiLink(qrAmt(d),d.no),150)}<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:gqrOn(d)?`<hr><div class="tc">${gqrInner(150)}</div>`:''}
   <hr><div class="tc">Thank you!<br><small>Product of Manokshmi Technologies</small></div></div>`}
 function printNow(mode){const st=document.getElementById('pgs')||document.head.appendChild(Object.assign(document.createElement('style'),{id:'pgs'}));
   st.textContent=mode==='thermal'?'@page{size:80mm auto;margin:2mm}':'';document.body.classList.toggle('pth',mode==='thermal');window.print()}
@@ -874,7 +875,7 @@ function expPO(){const rows=[['PO no','Date','Supplier','Item','Ordered','Receiv
   db.pos.slice().sort((a,b)=>a.date<b.date?-1:1).forEach(d=>{poLines(d).forEach(x=>{const it=byId(db.items,x.itemId)||{};rows.push([d.no,d.date,nm(db.parties,d.partyId),it.name,x.qty,x.recv,x.pend,x.rate.toFixed(2),d.delivery||'',poStatus(d)])})});csv('purchase-orders',rows)}
 
 /* ============ Settings by section (each with its own Save), PIN recovery, searchable lists, quantity stepper ============ */
-const SETSEC=[['biz','Business'],['bill','Bills & printing'],['num','Numbering'],['po','Purchase orders'],['pay','Payments'],['sec','Security'],['app','App & licence'],['data','Data & backup']];
+const SETSEC=[['biz','Business'],['bill','Bills & printing'],['num','Numbering'],['po','Purchase orders'],['pay','Payments'],['gqr','UPI QR on bills'],['sec','Security'],['app','App & licence'],['data','Data & backup']];
 function secHead(id,title,note){return `<div class="sech"><h3 style="margin:0">${title}</h3><span class="dirty" style="display:none">Unsaved changes</span></div>${note?`<p class="note" style="margin:4px 0 10px">${note}</p>`:''}`}
 function secBar(id,label){return `<div class="bar" style="margin-top:10px"><button onclick="saveSec('${id}')">${label||'Save'}</button><span class="note">Nothing in this section changes until you click Save.</span></div>`}
 function secDirty(el){const p=el.closest('.panel');if(!p)return;p.dataset.dirty='1';const d=p.querySelector('.dirty');if(d)d.style.display='inline-block'}
@@ -887,6 +888,7 @@ function saveSec(id){
     if(vals.gstin&&!/^[0-9A-Za-z]{15}$/.test(vals.gstin)&&!confirm('A GSTIN has 15 letters/digits. Save "'+vals.gstin+'" anyway?'))return;
     if(vals.upi&&!/^[\w.\-]{2,}@[A-Za-z0-9]{2,}$/.test(vals.upi)&&!confirm('The UPI ID should look like name@bank. Save "'+vals.upi+'" anyway?'))return;
     if(vals.gstin)vals.gstin=vals.gstin.toUpperCase()}
+  if(id==='gqr'){if(vals.gqrMode==='img'&&!st.gqr){alert('Upload your QR picture first.');return}if(vals.gqrMode==='upi'&&!st.upi){alert('Enter your UPI ID under Business details first.');return}}
   if(id==='num'){for(const k of Object.keys(vals)){if(!vals[k]){alert('A prefix cannot be empty.');return}}}
   Object.assign(st,vals);save();p.dataset.dirty='';const d=p.querySelector('.dirty');if(d)d.style.display='none';toast('Saved',2500);render()}
 function secGo(id){const e=$('#sec-'+id);if(e)e.scrollIntoView({behavior:'smooth',block:'start'})}
@@ -957,6 +959,9 @@ function vSet(){
   ${P('biz','Business details','These appear on every bill, report and message.',`<div class="g2">${f('company','Company name *',{full:1})}${f('address','Address',{full:1})}${f('gstin','GSTIN')}${f('phone','Owner mobile (daily report goes here)')}${f('state','Your state')}${f('upi','UPI ID for bill QR (e.g. name@bank)')}${f('bank','Bank details for invoice',{full:1})}</div>`)}
   ${P('bill','Bills & printing','How bills are printed and sent.',`<div class="g2">${sel('paper','Bill paper (Print button)',[['a4','A4 sheet'],['thermal','Thermal roll 80mm']],'a4')}${sel('waMode','When you click WhatsApp send',[['auto','Open WhatsApp app first, WhatsApp Web if the app is not available'],['app','WhatsApp app only'],['web','WhatsApp Web only']],'auto')}${sel('showSeal','Stamp & signature on bills',[['yes','Show on bills'],['no','Do not show']],'yes')}${f('terms','Invoice terms',{full:1,ta:1})}</div>`)}
   ${P('stamp','Stamp & signature','Upload a photo or scan of your company stamp and the owner\'s signature.',sealBody,false)}
+  ${P('gqr','General UPI QR on bills','Your own QR code (no amount) printed on every bill, so customers can scan it and type the amount themselves.',`<div class="g2">${sel('gqrMode','QR on bills',[['off','Do not show'],['img','My own QR picture (uploaded below)'],['upi','Make a QR from my UPI ID (Business details)']],'off')}${sel('gqrScope','Show it on',[['all','All bills: invoices, orders and quotations'],['inv','Invoices only']],'all')}${f('gqrText','Text under the QR',{ph:'Scan to pay by UPI'})}</div>
+  <div class="fld"><label>Your QR picture (from GPay / PhonePe / Paytm / your bank: take a screenshot and crop it to just the QR)</label><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${s.gqr?`<div style="background:#fff;border:1px solid var(--bd);border-radius:4px;padding:6px"><img src="${s.gqr}" style="width:120px;height:120px;object-fit:contain"></div><button class="sm red" onclick="sealDel('gqr')">Remove picture</button>`:''}<input type="file" accept="image/*" onchange="gqrUpload(this)"></div></div>
+  <p class="note">If a bill already has a payment QR for a particular amount, that one is shown instead. Scan your QR with a phone once to check it before you give bills to customers.</p>`)}
   ${P('num','Numbering (prefixes)','The letters in front of the bill numbers, for example INV-0001. Changing a prefix affects new bills only.',`<div class="g2">${f('invPrefix','Invoice prefix')}${f('chPrefix','Challan prefix')}${f('ordPrefix','Order prefix')}${f('quoPrefix','Quotation prefix')}${f('cnPrefix','Credit note prefix')}${f('purPrefix','Purchase prefix')}${f('poPrefix','Purchase order prefix')}</div>`)}
   ${P('po','Purchase orders','Defaults for new purchase orders.',`<div class="g2">${f('poPay','Default payment terms on purchase orders')}${f('poTerms','Terms printed on purchase orders',{full:1,ta:1})}</div>`)}
   <div id="sec-pay">${methodsPanel()}${termsPanel()}</div>
@@ -1055,6 +1060,23 @@ function vBulk(){
 function bulkCount(){const B=bulkB(),A=bulkAudience(),R=bulkRecips(),no=A.filter(x=>!bulkPhone(x.p)).length;
   const c=$('#bulkcount');if(c)c.textContent=(B.aud==='pick'?R.length+' ticked. ':A.length+' people match. ')+(B.aud!=='pick'?R.length+' have a valid mobile number and will get the message.':'')+(no?' '+no+' have no valid mobile number and are skipped.':'');
   const n=$('#bulkn');if(n)n.textContent=R.length+' will be messaged';}
+/* ============ General UPI QR on every bill (no amount) ============ */
+const gqrLink=()=>`upi://pay?pa=${db.settings.upi}&pn=${encodeURIComponent(db.settings.company)}&cu=INR`;
+function gqrOn(d){const s=db.settings;if(!d||!s.gqrMode||s.gqrMode==='off')return false;
+  if(!(s.gqrScope==='inv'?['invoice']:['invoice','order','quote']).includes(d.type))return false;
+  return s.gqrMode==='img'?!!s.gqr:!!s.upi}
+function gqrInner(px){const s=db.settings,cap=esc(s.gqrText||'Scan to pay by UPI');
+  return (s.gqrMode==='img'?`<img src="${s.gqr}" style="width:${px}px;height:${px}px;object-fit:contain">`:qrSvg(gqrLink(),px))+`<br>${cap}`+(s.gqrMode==='upi'&&s.upi?`<br>${esc(s.upi)}`:'')}
+function gqrCanvas(x,ly,T){const s=db.settings,sz=150;x.fillStyle='#fff';x.fillRect(30,ly,sz,sz);x.strokeStyle='#e3e6e9';x.strokeRect(30,ly,sz,sz);
+  if(s.gqrMode==='img'){const im=SEAL.gqr;if(im&&im.complete&&im.naturalWidth){const k=Math.min((sz-10)/im.naturalWidth,(sz-10)/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k;x.drawImage(im,30+(sz-w)/2,ly+(sz-h)/2,w,h)}}
+  else{const M=qrMatrix(gqrLink()),cell=Math.max(1,Math.floor(sz/(M.length+6))),off=Math.floor((sz-cell*(M.length+6))/2);x.fillStyle='#000';M.forEach((r,j)=>r.forEach((v,i)=>{if(v)x.fillRect(30+off+(i+3)*cell,ly+off+(j+3)*cell,cell,cell)}))}
+  T(s.gqrText||'Scan to pay by UPI',30+sz+16,ly+70,'bold 14px Arial');if(s.gqrMode==='upi'&&s.upi)T(s.upi,30+sz+16,ly+92,'12px Arial','left','#6b7680');return sz+10}
+function gqrUpload(el){const f=el.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{const im=new Image();im.onload=()=>{
+    if(Math.max(im.width,im.height)/Math.min(im.width,im.height)>1.3&&!confirm('This picture is not square. Please crop it to just the QR code (no phone screen or name around it) so it scans well. Use it anyway?'))return;
+    const k=Math.min(1,480/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+    db.settings.gqr=c.toDataURL('image/png');if(!db.settings.gqrMode||db.settings.gqrMode==='off')db.settings.gqrMode='img';logA('UPI QR picture uploaded');save();loadSeals();render();toast('QR saved. It now appears on your bills.',4000)};
+    im.onerror=()=>alert('That file could not be read as a picture.');im.src=r.result};r.readAsDataURL(f)}
 
 /* ============ Costing ============ */
 function vCost(){

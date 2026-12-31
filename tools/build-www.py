@@ -288,6 +288,13 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 #lock .bx{max-width:360px}
 </style>""")
 
+# general UPI QR (no amount) on bills
+rep("chPrefix:'CH-',poPrefix:'PO-',","chPrefix:'CH-',poPrefix:'PO-',gqrMode:'off',gqrScope:'all',gqrText:'Scan to pay by UPI',gqr:'',")
+rep("function loadSeals(){['stamp','sign'].forEach(","function loadSeals(){['stamp','sign','gqr'].forEach(")
+rep("+esc(s.upi):''}</td><td class=\"tr\">","+esc(s.upi):gqrOn(d)?'<br><br>'+gqrInner(120):''}</td><td class=\"tr\">")
+rep("<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:''}","<br>Scan to pay Rs ${qrAmt(d).toFixed(2)}</div>`:gqrOn(d)?`<hr><div class=\"tc\">${gqrInner(150)}</div>`:''}")
+rep("ly+=sz+10}\n  {const ml=methodLines();","ly+=sz+10}\n  if(!showQR&&gqrOn(d)){ly+=12;ly+=gqrCanvas(x,ly,T)}\n  {const ml=methodLines();")
+
 # ---- 8. boot ----
 BOOT=r"""(async function boot(){
  try{

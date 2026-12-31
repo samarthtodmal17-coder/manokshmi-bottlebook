@@ -145,5 +145,42 @@ t('moves to the next person', /Sending 2 of 2/.test(text()));
 a.ev('bulkSkip()');
 t('skipping the last person finishes; summary counts opened and skipped, and it is logged', /Finished/.test(text()) && /1 chats opened, 1 skipped/.test(text()) && a.ev("db.log.some(l=>/Bulk WhatsApp finished: 1 chats opened, 1 skipped/.test(JSON.stringify(l)))"));
 a.ev('bulkNew()'); t('can start another message', /Who should get it/.test(text()));
+// ---- General UPI QR on bills ----
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+a.ev("go('set')"); t('Settings has a "General UPI QR" section with its own Save', !!doc().getElementById('sec-gqr') && /saveSec\('gqr'\)/.test(doc().getElementById('sec-gqr').innerHTML));
+const inv = a.ev("db.sales.find(x=>x.type==='invoice'&&num(x.total)-num(x.paid)>0.5).id"), paidInv = a.ev("(()=>{const x=db.sales.find(y=>y.type==='invoice');return x.id})()");
+const a4 = id => { a.ev(`printDoc('${id}','a4')`); return a.w.document.getElementById('pa').innerHTML; };
+const th = id => { a.ev(`printDoc('${id}','thermal')`); return a.w.document.getElementById('pa').innerHTML; };
+a.ev("db.settings.upi='shreeaqua@upi'; save()");
+a.ev(`(()=>{const d=byId(db.sales,'${inv}');d._p=d.paid;d.paid=d.total})()`);
+t('off by default: no general QR on a bill', !/Scan to pay by UPI/.test(a4(inv).replace(/Scan to pay by UPI<br>shreeaqua/, '')) || !a.ev('gqrOn(byId(db.sales,"' + inv + '"))'));
+a.ev("go('set')"); setv('#sec-gqr [data-k=gqrMode]', 'img'); a.calls.dialogs.length = 0; a.ev("saveSec('gqr')");
+t('choosing "my picture" without a picture is refused', dlg().some(m => /Upload your QR picture/.test(m)) && a.ev('db.settings.gqrMode') === 'off');
+a.ev(`db.settings.gqr='${PNG}';loadSeals();save()`); a.ev("go('set')"); setv('#sec-gqr [data-k=gqrMode]', 'img'); setv('#sec-gqr [data-k=gqrText]', 'Scan to pay Shree Aqua'); a.ev("saveSec('gqr')"); await a.settle();
+t('saved: mode, text and scope are stored', a.ev('db.settings.gqrMode') === 'img' && a.ev('db.settings.gqrText') === 'Scan to pay Shree Aqua' && a.ev('db.settings.gqrScope') === 'all');
+let h = a4(inv);
+t('A4 invoice shows the uploaded QR picture and caption, with no amount', h.includes(PNG) && /Scan to pay Shree Aqua/.test(h) && !/upi:\/\/pay/.test(h));
+t('it shows on a fully paid invoice (it is a general QR, not tied to a balance)', a4(inv).includes(PNG));
+t('80mm receipt shows it too', th(inv).includes(PNG));
+const ord = a.ev("(db.orders.find(x=>x.type==='order')||{}).id"), quo = a.ev("(db.orders.find(x=>x.type==='quote')||{}).id");
+t('orders and quotations show it under "All bills"', (!ord || a4(ord).includes(PNG)) && (!quo || a4(quo).includes(PNG)));
+const chal = a.ev("(db.sales.find(x=>x.type==='challan')||{}).id");
+t('delivery challans and purchase orders never show it', (!chal || !a4(chal).includes(PNG)) && !a.ev(`gqrOn({type:'po'})`) && !a.ev(`gqrOn({type:'challan'})`) && !a.ev(`gqrOn({type:'return'})`));
+a.ev("db.settings.gqrScope='inv';save()"); t('"Invoices only" hides it on orders and quotations', a.ev(`gqrOn({type:'order'})`) === false && a.ev(`gqrOn({type:'invoice'})`) === true); a.ev("db.settings.gqrScope='all';save()");
+// an amount QR (collect now) replaces the general one
+a.ev(`(()=>{const d=byId(db.sales,'${inv}');d.paid=d._p;delete d._p})()`);
+a.ev(`(()=>{const d=byId(db.sales,'${inv}');d.collect=500})()`); h = a4(inv);
+t('a bill with an amount QR shows that one instead, never both', /Scan to pay <|Scan to pay Rs|by UPI|part payment/.test(h) && !h.includes(PNG));
+a.ev(`(()=>{const d=byId(db.sales,'${inv}');d.collect=0})()`);
+// QR made from the UPI id
+a.ev(`(()=>{const d=byId(db.sales,'${inv}');d.paid=d.total})()`); a.ev("db.settings.gqrMode='upi';save()"); h = a4(inv);
+t('"Make from my UPI ID" draws a QR with no amount and prints the UPI ID', /<svg/.test(h.split('Scan to pay Shree Aqua')[0].slice(-9000)) && /shreeaqua@upi/.test(h) && !h.includes(PNG) && !/am=/.test(a.ev('gqrLink()')) && /^upi:\/\/pay\?pa=shreeaqua@upi&pn=/.test(a.ev('gqrLink()')));
+a.ev("db.settings.upi='';save()"); t('without a UPI ID the generated QR is not shown (no broken QR)', a.ev(`gqrOn({type:'invoice'})`) === false); a.ev("db.settings.upi='shreeaqua@upi';save()");
+// image and PDF
+let okc = true; try { a.ev(`invoiceCanvas(byId(db.sales,'${inv}'),1)`); a.ev("db.settings.gqrMode='img';save()"); a.ev(`invoiceCanvas(byId(db.sales,'${inv}'),1)`); } catch (e) { okc = false; }
+t('bill image / PDF draw with the general QR (both modes) without errors', okc);
+const pdf2 = await a.ev(`billPdfBlob(byId(db.sales,'${inv}')).then(b=>b.size)`); t('PDF with the QR is produced', pdf2 > 500);
+// remove picture
+a.ev("sealDel('gqr')"); t('removing the picture removes the QR from bills', a.ev('db.settings.gqr') === '' && a.ev(`gqrOn({type:'invoice'})`) === false);
 await a.closeApp(); a.destroy(); cleanup(dir);
 t.done && t.done();
