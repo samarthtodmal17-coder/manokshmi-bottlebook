@@ -262,6 +262,7 @@ rep("<td style=\"width:90px\"><input type=\"number\" step=\"any\" value=\"${esc(
 
 # ---- 7c. settings by section, PIN recovery, search everywhere, quantity stepper, bulk WhatsApp (version 0.1.3) ----
 UX=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'ux-module.js'),encoding='utf-8').read()
+UX+='\n'+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'kb-module.js'),encoding='utf-8').read()
 # remove the old single-page settings screen, the new one is in the module
 a=s.index("function vSet(){const s=db.settings,f=(k,l,full)=>")
 e=s.index("Erase everything</button></div></div>`}\n",a)+len("Erase everything</button></div></div>`}\n")
@@ -286,7 +287,19 @@ rep("</style>",""".tabs a{cursor:pointer}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}input[type=number]{-moz-appearance:textfield;appearance:textfield}
 .tsearch,.ssearch{display:block;max-width:320px;margin:0 0 6px}.ssearch{max-width:100%;font-size:12px;padding:4px 8px}
 #lock .bx{max-width:360px}
+:focus-visible{outline:2px solid #2b7fb0!important;outline-offset:1px}
+#side a:focus-visible{outline-offset:-2px;background:rgba(255,255,255,.12)}
+.kbo{position:fixed;inset:0;background:rgba(20,28,34,.5);z-index:70;align-items:flex-start;justify-content:center;padding-top:12vh}
+.kbb{background:var(--card);color:var(--tx);width:100%;max-width:560px;max-height:72vh;overflow:auto;border-radius:6px;padding:12px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.kbb input{width:100%;box-sizing:border-box;font-size:15px;padding:9px 11px;margin-bottom:6px}
+.kbg{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:8px 8px 3px}
+.kbi{display:flex;justify-content:space-between;gap:10px;padding:7px 9px;border-radius:4px;cursor:pointer}.kbi.on{background:var(--pri);color:#fff}
+kbd{font:12px Consolas,monospace;background:var(--head);color:var(--tx);border:1px solid var(--bd);border-radius:3px;padding:1px 6px;white-space:nowrap}.kbi.on kbd{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.3)}.kbi kbd:empty{display:none}
+.kbb table{width:100%;border-collapse:collapse}.kbb td,.kbb th{padding:4px 6px;text-align:left;vertical-align:top;font-size:13px}.kbb th{padding-top:10px;font-size:11px;text-transform:uppercase;color:var(--mut)}
 </style>""")
+
+# keyboard hint in the side menu (0.1.5)
+rep('<div class="foot">${esc(db.settings.company)}</div>','<div class="foot">${esc(db.settings.company)}</div><div class="foot" style="opacity:.75">Ctrl+K commands &middot; F1 keys</div>')
 
 # general UPI QR (no amount) on bills
 rep("chPrefix:'CH-',poPrefix:'PO-',","chPrefix:'CH-',poPrefix:'PO-',gqrMode:'off',gqrScope:'all',gqrText:'Scan to pay by UPI',gqr:'',")
