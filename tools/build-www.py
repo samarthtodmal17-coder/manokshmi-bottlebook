@@ -262,6 +262,7 @@ rep("<td style=\"width:90px\"><input type=\"number\" step=\"any\" value=\"${esc(
 
 # ---- 7c. settings by section, PIN recovery, search everywhere, quantity stepper, bulk WhatsApp (version 0.1.3) ----
 UX=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'ux-module.js'),encoding='utf-8').read()
+UX+='\n'+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'fmt-module.js'),encoding='utf-8').read()
 UX+='\n'+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'kb-module.js'),encoding='utf-8').read()
 # remove the old single-page settings screen, the new one is in the module
 a=s.index("function vSet(){const s=db.settings,f=(k,l,full)=>")
@@ -297,6 +298,16 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 kbd{font:12px Consolas,monospace;background:var(--head);color:var(--tx);border:1px solid var(--bd);border-radius:3px;padding:1px 6px;white-space:nowrap}.kbi.on kbd{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.3)}.kbi kbd:empty{display:none}
 .kbb table{width:100%;border-collapse:collapse}.kbb td,.kbb th{padding:4px 6px;text-align:left;vertical-align:top;font-size:13px}.kbb th{padding-top:10px;font-size:11px;text-transform:uppercase;color:var(--mut)}
 </style>""")
+
+# bill formats (0.1.6)
+rep("chPrefix:'CH-',poPrefix:'PO-',","chPrefix:'CH-',poPrefix:'PO-',billFmt:'classic',fmtColor:'#4fa3ac',banner:'',")
+rep("function printDocA4(id){\n","function printDocA4(id){\n  {const d0=docOf(id),f0=fmtOf(d0);if(f0!=='classic'){$('#pa').innerHTML=fmtHtml(d0,f0);printNow(f0==='a5'?'a5':'a4');return}}\n")
+rep("st.textContent=mode==='thermal'?'@page{size:80mm auto;margin:2mm}':'';","st.textContent=mode==='thermal'?'@page{size:80mm auto;margin:2mm}':mode==='a5'?'@page{size:A5;margin:6mm}':'';")
+rep("dlBlob(await toBlob(invoiceCanvas(d)),d.no+'.png')","dlBlob(await toBlob(await billCanvas(d)),d.no+'.png')")
+rep("blob=await toBlob(invoiceCanvas(d)),file=new File([blob],d.no+'.png'","blob=await toBlob(await billCanvas(d)),file=new File([blob],d.no+'.png'")
+rep("const c=invoiceCanvas(d,2),pw=595.28,ph=841.89,m=24,","const c=await billCanvas(d,2),f5=fmtOf(d)==='a5'&&!!c.fmtOk,pw=f5?419.53:595.28,ph=f5?595.28:841.89,m=24,")
+rep("   ${t==='po'?poFields():poPurchaseBox()}\n","   ${t==='po'?poFields():poPurchaseBox()}\n   <div class=\"fld\" style=\"max-width:360px\"><label>Bill format (for printing, PDF and WhatsApp)</label>${fmtPick(D.fmt||'','D.fmt=this.value;window._dirty=true')}</div>\n")
+rep('<div class="fld"><label>WhatsApp number</label><input id="wphone"','<div class="fld"><label>Bill format for the picture / PDF</label>${fmtPick(d.fmt||\'\',"fmtSet(\'"+d.id+"\',this.value)")}</div><div class="fld"><label>WhatsApp number</label><input id="wphone"')
 
 # keyboard hint in the side menu (0.1.5)
 rep('<div class="foot">${esc(db.settings.company)}</div>','<div class="foot">${esc(db.settings.company)}</div><div class="foot" style="opacity:.75">Ctrl+K commands &middot; F1 keys</div>')
